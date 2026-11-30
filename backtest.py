@@ -56,6 +56,17 @@ BANGKOK_TZ = pytz.timezone("Asia/Bangkok")
 FEATURE_WINDOW = 720
 
 HORIZONS = {"4h": 4, "12h": 12, "24h": 24}
+DAILY_HORIZONS = {"1d": 24, "5d": 120}
+
+# The same drivers signals.py shows in /macro, hourly. Stored on each row under
+# these keys; a candidate that needs them is skipped when they are absent.
+MACRO_SYMBOLS = {"dxy": "DX-Y.NYB", "us10y": "^TNX", "vix": "^VIX"}
+
+# One row per trading day for the daily candidates: 04:00 Bangkok is just after
+# the New York close (03:00 or 04:00 BKK depending on US DST), Tuesday to
+# Saturday in Bangkok being Monday to Friday in New York.
+DAILY_HOUR = 4
+DAILY_WEEKDAYS = {1, 2, 3, 4, 5}
 DEFAULT_FOLDS = 5
 # Share of the history, at the start, that is only ever trained on.
 DEFAULT_WARMUP = 0.5
@@ -93,7 +104,7 @@ def _row(t: datetime, usd_oz: float, thb_rate: float) -> dict:
     }
 
 
-def hourly_grid(gold: dict, fx: dict) -> list:
+def hourly_grid(gold: dict, fx: dict, macro: dict | None = None) -> list:
     """Rows on a gap-free hourly grid from {utc_hour: price} maps.
 
     The bot stores a point every hour, weekends included, repeating the last
@@ -104,13 +115,21 @@ def hourly_grid(gold: dict, fx: dict) -> list:
     if not gold or not fx:
         return []
     start, end = min(gold), max(gold)
+    macro = macro or {}
     rows, usd, rate = [], None, None
+    last = {key: None for key in macro}
     t = start
     while t <= end:
         usd = gold.get(t, usd)
         rate = fx.get(t, rate)
+        for key, series in macro.items():
+            last[key] = series.get(t, last[key])
         if usd is not None and rate is not None:
-            rows.append(_row(t, usd, rate))
+            row = _row(t, usd, rate)
+            for key, value in last.items():
+                if value is not None:
+                    row[key] = round(value, 4)
+            rows.append(row)
         t += timedelta(hours=1)
     return rows
 
@@ -144,21 +163,45 @@ def fetch_yahoo(days: int = 730) -> list:
     bot's own. Yahoo serves hourly bars for the last 730 days at most.
     """
     days = min(days, 730)
-    return hourly_grid(_yahoo_hourly("GC=F", days), _yahoo_hourly("THB=X", days))
+    macro = {}
+    for key, symbol in MACRO_SYMBOLS.items():
+        try:
+            macro[key] = _yahoo_hourly(symbol, days)
+        except Exception as e:  # noqa: BLE001 — a missing driver skips its candidates
+            print(f"[backtest] {symbol} unavailable ({e}); macro candidates will be skipped",
+                  file=sys.stderr)
+            return hourly_grid(_yahoo_hourly("GC=F", days), _yahoo_hourly("THB=X", days))
+    return hourly_grid(_yahoo_hourly("GC=F", days), _yahoo_hourly("THB=X", days), macro)
 
 
-def synthetic(n: int, seed: int = 0, seasonal: float = 0.0) -> list:
+def synthetic(n: int, seed: int = 0, seasonal: float = 0.0,
+              macro: bool = False, macro_signal: float = 0.0) -> list:
     """An hourly random walk. `seasonal` adds a real, learnable daily cycle,
-    so the bench can be checked to find an edge where one exists."""
+    so the bench can be checked to find an edge where one exists.
+
+    `macro` adds random-walk drivers. `macro_signal` makes gold's next hours
+    lean against the dollar's last four, an edge only the macro features see.
+    """
     rnd = random.Random(seed)
     t0 = BANGKOK_TZ.localize(datetime(2025, 1, 1))
     price, rows = 4000.0, []
+    dxy, yld, vix = [100.0], 4.0, 16.0
     for i in range(n):
         t = t0 + timedelta(hours=i)
-        price *= 1 + rnd.gauss(0, 0.0015)
+        drift = 0.0
+        if macro:
+            dxy.append(dxy[-1] * (1 + rnd.gauss(0, 0.0008)))
+            yld += rnd.gauss(0, 0.01)
+            vix = max(9.0, vix * (1 + rnd.gauss(0, 0.01)))
+            if macro_signal and len(dxy) > 5:
+                drift = -macro_signal * (dxy[-1] - dxy[-5]) / dxy[-5]
+        price *= 1 + rnd.gauss(0, 0.0015) + drift
         shown = price * (1 + seasonal * math.sin(2 * math.pi * t.hour / 24))
-        rows.append({"ts": t.isoformat(), "thb_gram": round(shown, 2),
-                     "hour": t.hour, "weekday": t.weekday()})
+        row = {"ts": t.isoformat(), "thb_gram": round(shown, 2),
+               "hour": t.hour, "weekday": t.weekday()}
+        if macro:
+            row.update(dxy=round(dxy[-1], 4), us10y=round(yld, 4), vix=round(vix, 4))
+        rows.append(row)
     return rows
 
 
@@ -190,7 +233,8 @@ def _samples(history: list, features: dict, horizon: int, timeline: tuple) -> li
     return out
 
 
-def _score_block(train: list, test: list, horizon: int) -> dict | None:
+def _score_block(train: list, test: list, horizon: int,
+                 step_hours: int = 1) -> dict | None:
     """Fit on `train`, score on `test`, and grade with the bot's edge test."""
     import numpy as np
 
@@ -203,7 +247,9 @@ def _score_block(train: list, test: list, horizon: int) -> dict | None:
     acc = float(model.score(np.array([s[1] for s in test]), y_te))
     ones, n = int(y_te.sum()), len(y_te)
     baseline = max(ones, n - ones) / n
-    p_value, n_eff = predictor.edge_significance(acc, baseline, n, horizon)
+    # edge_significance counts a horizon in ROWS; daily rows are 24h apart.
+    p_value, n_eff = predictor.edge_significance(
+        acc, baseline, n, max(1, round(horizon / step_hours)))
     return {
         "start": test[0][0].isoformat(),
         "end": test[-1][0].isoformat(),
@@ -240,7 +286,7 @@ def _pooled(folds: list) -> dict | None:
 
 def evaluate(history: list, extract=predictor._extract_features,
              horizons: dict | None = None, folds: int = DEFAULT_FOLDS,
-             warmup: float = DEFAULT_WARMUP) -> dict:
+             warmup: float = DEFAULT_WARMUP, step_hours: int = 1) -> dict:
     """Walk-forward results for one feature set, per horizon.
 
     The newest (1 - warmup) of the samples is cut into `folds` equal blocks.
@@ -268,7 +314,7 @@ def evaluate(history: list, extract=predictor._extract_features,
             # Embargo: only labels already settled when the block opens.
             train = [s for s in samples[:lo]
                      if s[0] + timedelta(hours=horizon) <= cutoff]
-            scored = _score_block(train, test, horizon)
+            scored = _score_block(train, test, horizon, step_hours)
             if scored:
                 fold_results.append(scored)
         result[name] = {"samples": len(samples), "folds": fold_results,
@@ -292,6 +338,104 @@ def describe(history: list) -> dict:
         # features are uninformative there, not wrong.
         "calendar_starts": first_event,
     }
+
+
+# ── Candidates ──────────────────────────────────────────────────
+#
+# Every feature in the bot's vector but two is derived from gold's own price.
+# These add the outside drivers /macro already shows, as CHANGES over a
+# lookback (levels drift for years and a tree would learn the calendar), and
+# a daily view in which an hour of noise counts for less.
+
+def daily(history: list, hour: int = DAILY_HOUR,
+          weekdays: set = frozenset(DAILY_WEEKDAYS)) -> list:
+    """One row per New York trading day: the hourly row at `hour` Bangkok time."""
+    out = []
+    for row in predictor.priced_points(history):
+        t = predictor._entry_time(row)
+        if t is None:
+            continue
+        local = t.astimezone(BANGKOK_TZ)
+        if local.hour == hour and local.weekday() in weekdays:
+            out.append(row)
+    return out
+
+
+def has_macro(history: list) -> bool:
+    """True if most rows carry every macro driver."""
+    rows = predictor.priced_points(history)
+    if not rows:
+        return False
+    full = sum(all(row.get(k) is not None for k in MACRO_SYMBOLS) for row in rows)
+    return full >= 0.9 * len(rows)
+
+
+def _pct_change(now, before):
+    return (now - before) / before * 100 if now is not None and before else None
+
+
+def macro_features(row: dict, past: dict, gold_change: float | None) -> list | None:
+    """Driver changes from `past` to `row`, plus gold against the dollar.
+
+    `gold_vs_dxy` is gold's change plus the dollar's: gold usually moves
+    against the dollar, so this is near zero when it does and large when the
+    two move together, which is the divergence regime.py reports.
+    """
+    dxy = _pct_change(row.get("dxy"), past.get("dxy"))
+    vix = _pct_change(row.get("vix"), past.get("vix"))
+    yld = (row["us10y"] - past["us10y"]
+           if row.get("us10y") is not None and past.get("us10y") is not None else None)
+    if None in (dxy, vix, yld, gold_change):
+        return None
+    return [dxy, yld, vix, gold_change + dxy]
+
+
+def with_macro(lags: tuple):
+    """An extractor: the bot's features plus macro_features over each lag
+    (in rows). The bot's own 1-row and 3-row gold changes come first."""
+    def extract(history: list, idx: int) -> list | None:
+        base = predictor._extract_features(history, idx)
+        if base is None or idx < max(lags):
+            return None
+        row = history[idx]
+        extra = []
+        for lag in lags:
+            past = history[idx - lag]
+            gold = _pct_change(row.get("thb_gram"), past.get("thb_gram"))
+            f = macro_features(row, past, gold)
+            if f is None:
+                return None
+            extra += f
+        return base + extra
+    return extract
+
+
+# (name, rows, extract, horizons, step_hours, needs_macro)
+def candidates(history: list) -> list:
+    days = daily(history)
+    return [
+        ("hourly, current features", history, predictor._extract_features,
+         HORIZONS, 1, False),
+        ("hourly, + macro", history, with_macro((4, 24)), HORIZONS, 1, True),
+        ("daily, current features", days, predictor._extract_features,
+         DAILY_HORIZONS, 24, False),
+        ("daily, + macro", days, with_macro((1, 5)), DAILY_HORIZONS, 24, True),
+    ]
+
+
+def compare(history: list, folds: int = DEFAULT_FOLDS,
+            warmup: float = DEFAULT_WARMUP, only: str | None = None) -> dict:
+    """{candidate name: evaluate() result}, skipping any that cannot run."""
+    macro = has_macro(history)
+    out = {}
+    for name, rows, extract, horizons, step, needs_macro in candidates(history):
+        if only and only not in name:
+            continue
+        if needs_macro and not macro:
+            out[name] = None
+            continue
+        out[name] = evaluate(rows, extract, horizons, folds, warmup, step)
+    return out
 
 
 # ── Output ──────────────────────────────────────────────────────
@@ -337,6 +481,53 @@ def format_report(info: dict, results: dict, title: str = "current features") ->
     return "\n".join(lines)
 
 
+def format_comparison(info: dict, compared: dict) -> str:
+    """One row per candidate and horizon.
+
+    Trying several candidates is several tests, and one of eleven passing at
+    p < 0.05 is what chance alone produces almost half the time. So a result
+    only counts as an edge if it also clears the Bonferroni threshold:
+    0.05 divided by the number of tests in the table.
+    """
+    tests = sum(1 for r in compared.values() if r
+                for h in r.values() if h["pooled"])
+    strict = predictor.EDGE_P_VALUE / max(1, tests)
+    lines = [
+        "## Backtest: candidates compared",
+        "",
+        f"History: {info.get('rows', 0)} hourly rows, {info.get('start', '?')[:10]} "
+        f"to {info.get('end', '?')[:10]} ({info.get('days', 0)} days). "
+        f"Event calendar starts {info.get('calendar_starts', '?')}.",
+        "",
+        "| Candidate | Horizon | Independent windows | Accuracy | Baseline | p-value | Edge |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, result in compared.items():
+        if result is None:
+            lines.append(f"| {name} | – | – | – | – | – | skipped: no macro data |")
+            continue
+        for horizon, r in result.items():
+            p = r["pooled"]
+            if not p:
+                lines.append(f"| {name} | {horizon} | – | – | – | – | not enough data |")
+                continue
+            if p["has_edge"] and p["p_value"] < strict:
+                verdict = "✅ yes"
+            elif p["has_edge"]:
+                verdict = "❔ only before correction"
+            else:
+                verdict = "⚠️ no"
+            lines.append(
+                f"| {name} | {horizon} | {p['n_eff']} | {_pct(p['accuracy'])} | "
+                f"{_pct(p['baseline'])} | {p['p_value']:.3f} | {verdict} |")
+    lines += ["",
+              f"{tests} tests in this table, so an edge must reach p < {strict:.4f} "
+              f"(the usual {predictor.EDGE_P_VALUE} divided by {tests}). "
+              "Accuracy and baseline are pooled over walk-forward folds; baseline "
+              "is the best constant guess in hindsight for each block."]
+    return "\n".join(lines)
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = parser.add_mutually_exclusive_group(required=True)
@@ -346,8 +537,13 @@ def main(argv: list | None = None) -> int:
     src.add_argument("--synthetic", type=int, metavar="N",
                      help="an N-hour random walk (smoke test)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--synthetic-macro", action="store_true",
+                        help="with --synthetic, add random-walk macro drivers")
     parser.add_argument("--folds", type=int, default=DEFAULT_FOLDS)
     parser.add_argument("--warmup", type=float, default=DEFAULT_WARMUP)
+    parser.add_argument("--compare", action="store_true",
+                        help="run every candidate (macro, daily) next to the current model")
+    parser.add_argument("--only", help="with --compare, run candidates whose name contains this")
     parser.add_argument("--save", help="write the loaded history to this JSON file")
     parser.add_argument("--json", help="write raw results to this JSON file")
     args = parser.parse_args(argv)
@@ -362,15 +558,19 @@ def main(argv: list | None = None) -> int:
     elif args.yahoo:
         history = fetch_yahoo(args.yahoo)
     else:
-        history = synthetic(args.synthetic, args.seed)
+        history = synthetic(args.synthetic, args.seed, macro=args.synthetic_macro)
     if args.save:
         with open(args.save, "w", encoding="utf-8") as f:
             json.dump(history, f)
 
     info = describe(history)
     with contextlib.redirect_stdout(io.StringIO()):
-        results = evaluate(history, folds=args.folds, warmup=args.warmup)
-    print(format_report(info, results))
+        if args.compare:
+            results = compare(history, args.folds, args.warmup, args.only)
+        else:
+            results = evaluate(history, folds=args.folds, warmup=args.warmup)
+    print(format_comparison(info, results) if args.compare
+          else format_report(info, results))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump({"info": info, "results": results}, f, indent=2)

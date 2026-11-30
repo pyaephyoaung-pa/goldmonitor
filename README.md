@@ -264,8 +264,17 @@ python backtest.py --yahoo 730 --save history-2y.json          # 2y hourly GC=F 
 python backtest.py --synthetic 4000                            # random walk smoke test
 ```
 
+`--compare` runs the current model next to three candidates: the same features
+plus **macro drivers** (changes in DXY, the 10Y yield and VIX, and gold against
+the dollar, over 4h and 24h), and a **daily** view (one row per New York close,
+1-day and 5-day horizons) with and without them. Trying several candidates is
+several chances to get lucky, so the comparison only calls an edge when it
+clears 0.05 divided by the number of tests in the table. None of these
+candidates is wired into the bot: one gets added only if it passes here on real
+data.
+
 Or run **Actions → Backtest → Run workflow**: it fetches two years of hourly
-gold and posts the table to the run's summary page. Yahoo has no hourly spot
+gold and the three drivers and posts the comparison to the run's summary page. Yahoo has no hourly spot
 series, so that run uses COMEX futures (`GC=F`), which move with spot hour to
 hour but sit at a different level. The event calendar only starts in September
 2026, so the two event features carry no information before then.

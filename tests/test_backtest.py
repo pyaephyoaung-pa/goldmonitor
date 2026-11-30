@@ -43,9 +43,9 @@ def test_embargo_drops_labels_that_reach_into_the_test_block(monkeypatch):
     seen = []
     real = backtest._score_block
 
-    def spy(train, test, horizon):
+    def spy(train, test, horizon, step_hours=1):
         seen.append((max(s[0] for s in train), test[0][0], horizon))
-        return real(train, test, horizon)
+        return real(train, test, horizon, step_hours)
 
     monkeypatch.setattr(backtest, "_score_block", spy)
     _evaluate(backtest.synthetic(1200, 0), folds=2)
@@ -103,3 +103,78 @@ def test_report_renders_every_horizon():
                                   _evaluate(history, folds=2))
     for name in ("4h", "12h", "24h"):
         assert f"| {name} |" in text
+
+
+# ── Candidates: macro drivers and a daily view ──────────────────
+
+def test_macro_features_see_a_planted_dollar_signal():
+    history = backtest.synthetic(3000, 3, macro=True, macro_signal=1.5)
+    result = _evaluate(history, extract=backtest.with_macro((4, 24)), folds=3)
+    assert result["4h"]["pooled"]["has_edge"] is True
+    assert result["4h"]["pooled"]["p_value"] < 0.001
+
+
+def test_macro_features_find_nothing_in_noise():
+    for seed in (0, 1):
+        history = backtest.synthetic(1500, seed, macro=True)
+        result = _evaluate(history, extract=backtest.with_macro((4, 24)), folds=3)
+        for name, r in result.items():
+            assert r["pooled"]["has_edge"] is False, f"seed {seed} {name}: false edge"
+
+
+def test_macro_features_are_changes_not_levels():
+    history = backtest.synthetic(60, 0, macro=True)
+    f = backtest.with_macro((4,))(history, 40)
+    base = predictor._extract_features(history, 40)
+    assert f[:len(base)] == base
+    now, past = history[40], history[36]
+    dxy = (now["dxy"] - past["dxy"]) / past["dxy"] * 100
+    gold = (now["thb_gram"] - past["thb_gram"]) / past["thb_gram"] * 100
+    assert f[len(base):] == pytest.approx([
+        dxy, now["us10y"] - past["us10y"],
+        (now["vix"] - past["vix"]) / past["vix"] * 100, gold + dxy])
+
+
+def test_macro_candidates_are_skipped_without_macro_data():
+    with contextlib.redirect_stdout(io.StringIO()):
+        compared = backtest.compare(backtest.synthetic(1200, 0), folds=2, only="macro")
+    assert compared and all(v is None for v in compared.values())
+    text = backtest.format_comparison(backtest.describe([]), compared)
+    assert "skipped: no macro data" in text
+
+
+def test_daily_rows_are_new_york_trading_day_closes():
+    rows = backtest.daily(backtest.synthetic(24 * 14, 0))
+    assert len(rows) == 10  # two weeks, five trading days each
+    for row in rows:
+        assert row["hour"] == 4 and row["weekday"] in {1, 2, 3, 4, 5}
+
+
+def test_daily_edge_test_counts_days_not_hours(monkeypatch):
+    calls = []
+    real = predictor.edge_significance
+
+    def spy(acc, base, n, horizon):
+        calls.append(horizon)
+        return real(acc, base, n, horizon)
+
+    monkeypatch.setattr(predictor, "edge_significance", spy)
+    rows = backtest.daily(backtest.synthetic(24 * 400, 0))
+    _evaluate(rows, horizons={"5d": 120}, folds=2, step_hours=24)
+    assert calls and set(calls) == {5}
+
+
+def test_hourly_grid_carries_macro_forward():
+    t0 = datetime(2026, 1, 2, 20, tzinfo=timezone.utc)
+    gold = {t0: 4000.0, t0 + timedelta(hours=2): 4010.0}
+    rows = backtest.hourly_grid(gold, {t0: 35.0},
+                                {"dxy": {t0: 99.0, t0 + timedelta(hours=2): 99.5}})
+    assert [r["dxy"] for r in rows] == [99.0, 99.0, 99.5]
+
+
+def test_comparison_corrects_for_the_number_of_tests():
+    fake = {"pooled": {"n_eff": 100, "accuracy": 0.6, "baseline": 0.5,
+                       "p_value": 0.03, "has_edge": True}, "folds": []}
+    text = backtest.format_comparison({}, {"a": {"4h": fake, "12h": fake}})
+    assert "p < 0.0250" in text
+    assert "only before correction" in text and "✅ yes" not in text
