@@ -22,6 +22,8 @@ on:
 
 permissions:
   contents: read
+  # Only to publish the report as a check run (below).
+  checks: write
 
 jobs:
   report:
@@ -47,6 +49,29 @@ jobs:
           python monthly_report.py --yahoo 730 --gist ${MONTH:+--month "$MONTH"} \
             --out report.md --json report.json > /dev/null
           cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # The same Markdown as a check run on the commit, so a scheduled task
+      # that files the report elsewhere can read it from the REST API alone:
+      # artifact downloads redirect to a storage host that not every client
+      # can reach. Read it from the run's head_sha with
+      #   gh api "repos/OWNER/REPO/commits/SHA/check-runs?check_name=Monthly%20accuracy%20report"
+      - name: Publish as a check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY' > check.json
+          import json
+          text = open("report.md", encoding="utf-8").read()
+          title = text.splitlines()[0].lstrip("# ").strip()
+          print(json.dumps({
+              "name": "Monthly accuracy report",
+              "head_sha": "${{ github.sha }}",
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": title, "summary": text[:65000]},
+          }))
+          PY
+          gh api "repos/${{ github.repository }}/check-runs" --input check.json > /dev/null
 
       - uses: actions/upload-artifact@v4
         with:
