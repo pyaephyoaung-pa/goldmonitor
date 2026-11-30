@@ -324,6 +324,16 @@ missed below, 9.8% above) and beat the centred band at p = 0.002, while the
 centred band held 82.2% overall but in uptrends broke out above 14.9% of the
 time. On a random walk the trend band correctly loses.
 
+**Monthly accuracy report:** on the 1st of each month (07:00 Bangkok),
+**Actions → Monthly Report** runs `monthly_report.py` for the month just ended
+and puts a one-page summary in the run's summary and its `monthly-report`
+artifact: the bot's live UP/DOWN hit-rate and range record (from the Gist),
+the walk-forward direction bench on two years of Yahoo gold, the shipped range
+band replayed on the month with misses split below and above, and whether the
+trend sides have drifted enough (0.15 sigma) to refit. One month holds about 22
+evenings, so its range rate moves ±17 points by chance; the 2-year row is the
+one to judge the band on. Run it by hand with a `YYYY-MM` for any other month.
+
 **Reliability:** price history is stored hourly (alert checks still run every 5
 minutes); if the monitor itself crashes, the owner gets a 🛑 Telegram alert instead
 of silent failure; Telegram rate limits (429) are respected with retry; owner
@@ -504,6 +514,7 @@ goldmonitor/
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
 ├── rangecast.py             # 24h expected-range forecast + its live record
 ├── backtest.py              # Offline walk-forward bench for the predictor
+├── monthly_report.py        # Month-end accuracy summary (live record + bench)
 ├── storage.py               # GitHub Gist persistent storage
 ├── goldapi.py               # Price + FX fetch, multi-source fallback (shared)
 ├── gold_format.py           # Price formatting helpers (shared)
@@ -522,7 +533,8 @@ goldmonitor/
 │   ├── gold_monitor.yml     # Price check (cron)
 │   ├── bot_commands.yml     # Command polling (fallback to webhook)
 │   ├── tests.yml            # pytest on every PR
-│   └── backtest.yml         # Manual: run backtest.py on 2y of hourly gold
+│   ├── backtest.yml         # Manual: run backtest.py on 2y of hourly gold
+│   └── monthly-report.yml   # 1st of the month: monthly_report.py
 └── README.md
 ```
 

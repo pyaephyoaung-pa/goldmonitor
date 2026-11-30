@@ -1,0 +1,97 @@
+"""The monthly report must count only the month asked for, split range misses
+by side, and flag stale trend sides without crying wolf."""
+import contextlib
+import io
+from datetime import datetime
+
+import pytest
+
+import backtest
+import monthly_report as mr
+import rangecast
+
+BKK = mr.BANGKOK_TZ
+
+
+def _ts(y, m, d, h=20):
+    return BKK.localize(datetime(y, m, d, h)).isoformat()
+
+
+def test_default_month_is_the_one_before_in_bangkok():
+    # 00:30 on 1 Jan Bangkok is still 31 Dec in UTC; the report is for December.
+    now = BKK.localize(datetime(2027, 1, 1, 0, 30))
+    start, end = mr.month_bounds(None, now)
+    assert (start.year, start.month, end.year, end.month) == (2026, 12, 2027, 1)
+    start, end = mr.month_bounds("2026-11")
+    assert start.isoformat().startswith("2026-11-01T00:00:00+07")
+    assert end.isoformat().startswith("2026-12-01T00:00:00+07")
+
+
+def test_live_direction_counts_only_graded_calls_in_the_month():
+    start, end = mr.month_bounds("2026-11")
+    md = {"predictions": [
+        {"ts": _ts(2026, 11, 3), "horizon": "24h", "resolved": True, "correct": True},
+        {"ts": _ts(2026, 11, 4), "horizon": "24h", "resolved": True, "correct": False},
+        {"ts": _ts(2026, 11, 5), "horizon": "24h", "resolved": True, "void": True},
+        {"ts": _ts(2026, 11, 30), "horizon": "24h", "resolved": False},
+        {"ts": _ts(2026, 10, 31), "horizon": "24h", "resolved": True, "correct": True},
+        {"ts": _ts(2026, 12, 1), "horizon": "24h", "resolved": True, "correct": True},
+        {"ts": _ts(2026, 11, 3), "horizon": "4h", "resolved": True, "correct": True},
+    ]}
+    out = mr.live_direction(md, start, end)
+    assert list(out) == ["4h", "24h"]
+    assert (out["24h"]["n"], out["24h"]["correct"]) == (2, 1)
+    assert out["24h"]["rate"] == 0.5
+
+
+def test_live_ranges_split_misses_by_side_and_trend():
+    start, end = mr.month_bounds("2026-11")
+    md = {"ranges": [
+        {"ts": _ts(2026, 11, 3), "low": 100, "high": 110, "actual": 99, "resolved": True, "trend": "up"},
+        {"ts": _ts(2026, 11, 4), "low": 100, "high": 110, "actual": 111, "resolved": True},
+        {"ts": _ts(2026, 11, 5), "low": 100, "high": 110, "actual": 105, "resolved": True, "trend": "up"},
+        {"ts": _ts(2026, 11, 6), "low": 100, "high": 110, "resolved": True, "void": True},
+        {"ts": _ts(2026, 10, 6), "low": 100, "high": 110, "actual": 50, "resolved": True},
+    ]}
+    s = mr.live_ranges(md, start, end)
+    assert (s["n"], s["inside"], s["below"], s["above"]) == (3, 1, 1, 1)
+    assert s["by_trend"]["up"] == {"n": 2, "inside": 1, "below": 1, "above": 0}
+    assert s["by_trend"]["centred"]["above"] == 1
+    assert mr.live_ranges({"ranges": []}, start, end) is None
+
+
+def test_sides_drift_is_the_largest_move():
+    shipped = {"up": (-1.0, 1.0), "side": (-1.0, 1.0)}
+    assert mr.sides_drift({"up": (-1.05, 1.2), "side": (-1.0, 1.0)}, shipped) == pytest.approx(0.2)
+    assert mr.sides_drift({}, shipped) is None
+
+
+def test_replay_uses_the_band_the_bot_ships(monkeypatch):
+    seen = []
+    real = rangecast.forecast
+
+    def spy(history, *a, **kw):
+        seen.append(kw.get("trend"))
+        return real(history, *a, **kw)
+
+    monkeypatch.setattr(rangecast, "forecast", spy)
+    mr.replay_ranges(backtest.synthetic(1500, 0))
+    assert seen and all(t is rangecast.BOT_TREND for t in seen)
+
+
+def test_report_end_to_end_on_synthetic_history():
+    history = backtest.synthetic(1500, 0)
+    last = max(t for h in history if (t := mr.predictor._entry_time(h)))
+    start, end = mr.month_bounds(None, last)
+    report = mr.build(history, {"predictions": [], "ranges": []}, start, end)
+    text = mr.format_report(report)
+    assert text.startswith(f"# Gold Monitor accuracy, {start:%Y-%m}")
+    assert "**Direction:**" in text and "**Range:**" in text and "**Balance:**" in text
+    assert report["replay_month"]["n"] > 15
+    # Pure noise: the bench must not report a direction edge.
+    assert not any(p["has_edge"] for p in report["bench_direction"].values())
+
+
+def test_cli_needs_some_input():
+    with pytest.raises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+        mr.main([])
