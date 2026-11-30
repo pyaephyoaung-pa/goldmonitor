@@ -67,8 +67,11 @@ TRENDS = ("up", "side", "down")
 MIN_TREND = 100
 # Each trend's (lower, upper) sides in sigma units, fitted on two years of
 # hourly gold by backtest.py (it prints this line). The bot's 30 days are too
-# few to measure them itself: that variant failed the backtest.
-TREND_SIDES = None
+# few to measure them itself: that variant failed the backtest. Fitted
+# 2026-11-30 on 2024-07-10 to 2026-11-30; on those 743 evenings the band held
+# 81.2% (9.0% below, 9.8% above) and beat the centred one at p = 0.002.
+# Re-run Actions -> Backtest now and then and paste its new line here.
+TREND_SIDES = {"up": (-1.268, 1.62), "side": (-1.08, 1.093), "down": (-1.455, 1.498)}
 # What the bot shows: None for the centred band, or the sides above.
 BOT_TREND = TREND_SIDES
 

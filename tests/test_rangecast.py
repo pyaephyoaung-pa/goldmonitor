@@ -256,8 +256,13 @@ def test_sides_always_contain_todays_price():
         [0.5 + i / 100 for i in range(200)], 0.9))
 
 
-def test_bot_keeps_the_centred_band_until_the_backtest_passes():
-    assert rangecast.BOT_TREND is None
+def test_bot_uses_the_sides_fitted_on_two_years():
+    assert rangecast.BOT_TREND is rangecast.TREND_SIDES
+    assert set(rangecast.TREND_SIDES) == set(rangecast.TRENDS)
+    for lo, hi in rangecast.TREND_SIDES.values():
+        assert lo < 0 < hi
+    rng = rangecast.forecast(_drift(720, 0.0008), trend=rangecast.BOT_TREND)
+    assert rng["trend"] == "up" and rng["up_pct"] > rng["down_pct"]
 
 
 def test_trend_block_renders_in_every_language():
