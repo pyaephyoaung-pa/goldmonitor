@@ -823,6 +823,18 @@ def _stored_track(model_data: dict, reading: str | None) -> dict | None:
             "has_edge": rec.get("has_edge") is True}
 
 
+def _make_model():
+    """The classifier every horizon is trained with. backtest.py uses the same
+    one, so what the bench measures is what the bot deploys."""
+    from sklearn.ensemble import GradientBoostingClassifier
+    return GradientBoostingClassifier(
+        n_estimators=50,
+        max_depth=3,
+        learning_rate=0.1,
+        random_state=42,
+    )
+
+
 def train_model(history: list) -> dict | None:
     """Train gradient boosting models for 4h, 12h, 24h prediction.
 
@@ -831,7 +843,7 @@ def train_model(history: list) -> dict | None:
     """
     try:
         import numpy as np
-        from sklearn.ensemble import GradientBoostingClassifier
+        from sklearn.ensemble import GradientBoostingClassifier  # noqa: F401
     except ImportError:
         print("[predictor] scikit-learn not available — skipping ML training")
         return None
@@ -842,14 +854,6 @@ def train_model(history: list) -> dict | None:
 
     models = {}
     horizons = {"4h": 4, "12h": 12, "24h": 24}
-
-    def _make_model():
-        return GradientBoostingClassifier(
-            n_estimators=50,
-            max_depth=3,
-            learning_rate=0.1,
-            random_state=42,
-        )
 
     # Feature rows do not depend on the horizon — only the LABELS do. Extract
     # each row once here instead of three times inside the horizon loop.

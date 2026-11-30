@@ -1,0 +1,47 @@
+name: Backtest
+
+# Runs the offline prediction bench (backtest.py) on two years of hourly gold
+# and posts the table to the run's summary page. Manual only: it is a research
+# tool, and nothing the bot does depends on it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Days of hourly history to fetch from Yahoo (max 730)"
+        default: "730"
+      folds:
+        description: "Walk-forward test blocks"
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-ml.txt
+
+      - name: Run the bench
+        run: |
+          python backtest.py --yahoo "${{ inputs.days }}" --folds "${{ inputs.folds }}" \
+            --save history.json --json results.json | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backtest
+          path: |
+            history.json
+            results.json
+            report.md
