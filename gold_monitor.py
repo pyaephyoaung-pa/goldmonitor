@@ -737,7 +737,7 @@ def main():
             # One a day, so the record counts separate 24h windows.
             changed = rangecast.resolve(model_data, history) or changed
             range_record = rangecast.track(model_data)
-            range_now = rangecast.forecast(history, now=now)
+            range_now = rangecast.forecast(history, now=now, trend=rangecast.BOT_TREND)
             if rangecast.record(model_data, range_now, now.isoformat()):
                 changed = True
             if changed:

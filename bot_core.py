@@ -501,7 +501,7 @@ def cmd_predict(chat_id: str, lang: str):
     prediction = predictor.predict(history, model_data, lang)
     prediction["hit_rates"] = predictor.prediction_hit_rates(model_data)
     prediction["range_text"] = rangecast.format_block(
-        rangecast.forecast(history), rangecast.track(model_data), lang)
+        rangecast.forecast(history, trend=rangecast.BOT_TREND), rangecast.track(model_data), lang)
     is_owner = bool(TG_CHAT_ID) and str(chat_id) == str(TG_CHAT_ID)
     msg = predictor.format_prediction_message(prediction, lang, show_ml=is_owner)
     send_message(msg, chat_id)

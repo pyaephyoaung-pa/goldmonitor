@@ -308,6 +308,17 @@ gold's tails are fatter than that. Each evening's band is recorded and graded
 holds much less *or much more* often than 80%, since a band that is too wide
 is wrong too. It says nothing about direction.
 
+**Trend-aware range (research, off in the bot):** can the 7-day trend tell the
+band which way to lean, e.g. "+2.0% / −1.1%" in an uptrend instead of "±1.4%"?
+`rangecast.forecast(..., trend=...)` builds that band: the same width, but each
+side measured from past hours that were in the same trend (up, sideways or
+down, by the 7-day change in sigma units). `backtest.py --compare` replays it
+against the centred band on the same evenings, from the bot's 30 days and from
+all earlier history, and also prints how far gold actually went in the next
+24h in each trend. A trend band replaces the centred one (`BOT_TREND`) only if
+it is calibrated on both sides and beats it on the interval score at
+p < 0.025. On a random walk it correctly loses.
+
 **Reliability:** price history is stored hourly (alert checks still run every 5
 minutes); if the monitor itself crashes, the owner gets a 🛑 Telegram alert instead
 of silent failure; Telegram rate limits (429) are respected with retry; owner
