@@ -1,8 +1,9 @@
 name: Backtest
 
-# Runs the offline prediction bench (backtest.py) on two years of hourly gold
-# and posts the table to the run's summary page. Manual only: it is a research
-# tool, and nothing the bot does depends on it.
+# Runs the offline prediction bench (backtest.py) on two years of hourly gold,
+# with the dollar, 10Y yield and VIX alongside, and posts a table comparing
+# the current model with the macro and daily candidates to the run's summary.
+# Manual only: it is a research tool, and nothing the bot does depends on it.
 
 on:
   workflow_dispatch:
@@ -35,7 +36,7 @@ jobs:
       - name: Run the bench
         run: |
           python backtest.py --yahoo "${{ inputs.days }}" --folds "${{ inputs.folds }}" \
-            --save history.json --json results.json | tee report.md
+            --compare --save history.json --json results.json | tee report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
