@@ -674,12 +674,26 @@ EDGE_TEST = "binomial-neff-v1"
 
 
 def _binomial_tail(k: int, n: int, p: float) -> float:
-    """P(X >= k) for X ~ Binomial(n, p). Exact — n is small here."""
+    """P(X >= k) for X ~ Binomial(n, p). Exact.
+
+    Each term is computed in log space. math.comb(n, i) is an exact integer,
+    and past n of about 1,000 it no longer fits in a float: the backtest's
+    pooled walk-forward test reaches thousands of windows and crashed here.
+    """
     if k <= 0:
         return 1.0
     if k > n:
         return 0.0
-    return sum(math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
+    if p <= 0.0:
+        return 0.0
+    if p >= 1.0:
+        return 1.0
+    log_p, log_q = math.log(p), math.log1p(-p)
+    log_n = math.lgamma(n + 1)
+    total = sum(math.exp(log_n - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                         + i * log_p + (n - i) * log_q)
+                for i in range(k, n + 1))
+    return min(1.0, total)
 
 
 def edge_significance(accuracy: float, baseline: float, n_test: int,
