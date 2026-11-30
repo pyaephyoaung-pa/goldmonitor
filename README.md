@@ -292,7 +292,7 @@ hour but sit at a different level. The event calendar only starts in September
 today's price:
 
 ```
-📏 Next 24h likely range (80%): ฿3,050 – ฿3,120 (±1.1%)
+📏 Next 24h likely range (80%): $4,152 – $4,246/oz (±1.1%)
    Held 33/41 times so far (80%), aiming for 80%
 ```
 
@@ -305,7 +305,9 @@ gold's tails are fatter than that. Each evening's band is recorded and graded
 24h later, and the share that held is shown next to the next one.
 `backtest.py --compare` replays it over the whole history and flags it if it
 holds much less *or much more* often than 80%, since a band that is too wide
-is wrong too. It says nothing about direction.
+is wrong too. It says nothing about direction. Prices are shown in dollars per ounce, from
+spot at the same moment (baht per gram for older rows without spot); grading
+stays in baht.
 
 **Trend-aware range (research, off in the bot):** can the 7-day trend tell the
 band which way to lean, e.g. "+2.0% / −1.1%" in an uptrend instead of "±1.4%"?

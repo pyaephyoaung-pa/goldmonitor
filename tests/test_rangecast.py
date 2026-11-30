@@ -287,3 +287,17 @@ def test_comparison_rewards_a_lean_when_trends_persist():
     assert cmp["variants"]["trend/all"]["gain"] > 0
     moves = cmp["moves"]
     assert moves["up"]["p50"] > 0 > moves["down"]["p50"]
+
+
+def test_range_is_shown_in_dollars_per_ounce_when_spot_is_known():
+    history = _walk(720)
+    history[-1]["usd_oz"] = 4200.0
+    rng = rangecast.forecast(history)
+    assert rng["usd_low"] < 4200.0 < rng["usd_high"]
+    assert abs(rng["usd_high"] / 4200.0 - rng["high"] / rng["price"]) < 1e-4
+    for lang in i18n.LANGUAGES:
+        text = rangecast.format_block(rng, None, lang)
+        assert f"${rng['usd_low']:,.0f}" in text and "/oz" in text and "฿" not in text
+    # Older rows without spot keep the baht band.
+    del history[-1]["usd_oz"]
+    assert "฿" in rangecast.format_block(rangecast.forecast(history), None, "en")

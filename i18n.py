@@ -339,9 +339,9 @@ STRINGS: dict[str, dict[str, str]] = {
     # price, that the close `h` hours from now should land in `cov`% of the
     # time. It says nothing about direction.
     "range.line": {
-        "en": "\n📏 Next {h}h likely range ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
-        "my": "\n📏 နောက် {h} နာရီ ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
-        "th": "\n📏 ช่วงราคาที่น่าจะเป็นใน {h} ชม. ข้างหน้า ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
+        "en": "\n📏 Next {h}h likely range ({cov}%): {low} – {high} (±{pct}%)",
+        "my": "\n📏 နောက် {h} နာရီ ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား ({cov}%): {low} – {high} (±{pct}%)",
+        "th": "\n📏 ช่วงราคาที่น่าจะเป็นใน {h} ชม. ข้างหน้า ({cov}%): {low} – {high} (±{pct}%)",
     },
     "range.track": {
         "en": "\n   Held {inside}/{n} times so far ({rate}%), aiming for {cov}%",
@@ -352,9 +352,9 @@ STRINGS: dict[str, dict[str, str]] = {
     # The trend-aware range: the two sides measured apart, from past
     # moments in the same 7-day trend. {up}/{down} are percent from today.
     "range.line_trend": {
-        "en": "\n📏 Next {h}h likely range ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (+{up}% / −{down}%, {trend})",
-        "my": "\n📏 နောက် {h} နာရီ ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (+{up}% / −{down}%၊ {trend})",
-        "th": "\n📏 ช่วงราคาที่น่าจะเป็นใน {h} ชม. ข้างหน้า ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (+{up}% / −{down}%, {trend})",
+        "en": "\n📏 Next {h}h likely range ({cov}%): {low} – {high} (+{up}% / −{down}%, {trend})",
+        "my": "\n📏 နောက် {h} နာရီ ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား ({cov}%): {low} – {high} (+{up}% / −{down}%၊ {trend})",
+        "th": "\n📏 ช่วงราคาที่น่าจะเป็นใน {h} ชม. ข้างหน้า ({cov}%): {low} – {high} (+{up}% / −{down}%, {trend})",
     },
     "range.trend_up": {
         "en": "7-day uptrend",

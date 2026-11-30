@@ -246,6 +246,13 @@ def forecast(history: list, hours: int = HORIZON_HOURS,
         "calibrated": n >= MIN_CALIBRATION,
         "open_hours": m,
     }
+    # The same band in dollars per ounce, from spot at the same moment. The
+    # band is a move in percent, so it scales across; it is graded in baht.
+    last = predictor.priced_points(history)
+    usd = last[-1].get("usd_oz") if last and last[-1].get("thb_gram") == price else None
+    if usd:
+        out.update(usd_oz=usd, usd_low=round(usd * out["low"] / price, 2),
+                   usd_high=round(usd * out["high"] / price, 2))
     if regime is not None:
         out.update(trend=regime,
                    up_pct=round((math.exp(hi_z * scale) - 1) * 100, 2),
@@ -321,14 +328,18 @@ def format_block(rng: dict | None, record_: dict | None, lang: str | None = None
     if not rng or rng.get("closed"):
         return ""
     cov = round(rng["coverage"] * 100)
+    if rng.get("usd_low") and rng.get("usd_high"):
+        low, high = f"${rng['usd_low']:,.0f}", f"${rng['usd_high']:,.0f}/oz"
+    else:
+        low, high = f"฿{rng['low']:,.0f}", f"฿{rng['high']:,.0f}"
     if rng.get("trend"):
         text = i18n.t("range.line_trend", lang, h=rng["hours"], cov=cov,
-                      low=rng["low"], high=rng["high"], up=rng["up_pct"],
+                      low=low, high=high, up=rng["up_pct"],
                       down=rng["down_pct"],
                       trend=i18n.t(f"range.trend_{rng['trend']}", lang))
     else:
         text = i18n.t("range.line", lang, h=rng["hours"], cov=cov,
-                      low=rng["low"], high=rng["high"], pct=rng["pct"])
+                      low=low, high=high, pct=rng["pct"])
     if record_:
         text += i18n.t("range.track", lang, inside=record_["inside"],
                        n=record_["n"], rate=record_["rate"], cov=cov)
