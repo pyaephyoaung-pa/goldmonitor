@@ -178,3 +178,15 @@ def test_comparison_corrects_for_the_number_of_tests():
     text = backtest.format_comparison({}, {"a": {"4h": fake, "12h": fake}})
     assert "p < 0.0250" in text
     assert "only before correction" in text and "✅ yes" not in text
+
+
+def test_binomial_tail_survives_a_two_year_pooled_test():
+    """Two years of 4h windows pool to thousands of trials. The exact integer
+    binomial coefficient overflowed a float there and crashed the bench."""
+    assert 0.0 <= predictor._binomial_tail(2200, 4300, 0.52) <= 1.0
+    assert predictor._binomial_tail(2300, 4300, 0.5) < 1e-4
+    assert predictor._binomial_tail(2000, 4300, 0.5) > 0.99
+    # Small n still matches the exact sum.
+    import math
+    exact = sum(math.comb(20, i) * 0.3 ** i * 0.7 ** (20 - i) for i in range(9, 21))
+    assert abs(predictor._binomial_tail(9, 20, 0.3) - exact) < 1e-12
