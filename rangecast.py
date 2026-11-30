@@ -29,6 +29,12 @@ How the band is built (all stdlib, from the stored history alone):
     band = price * exp(± k * sigma * sqrt(open hours))
 
 It says nothing about direction and is centred on today's price.
+
+Trend-aware variant (research, off in the bot until the backtest says so):
+the same sigma and open hours, but the band's two sides are measured apart,
+from past origins that were in the same 7-day trend as now. In an uptrend
+that can read "+2.0% / -1.1%" instead of "±1.4%". Whether it beats the
+centred band is backtest.py's job (trend_comparison), not an assumption.
 """
 
 from __future__ import annotations
@@ -51,6 +57,23 @@ EWMA_LAMBDA = 0.94
 MIN_RETURNS = 48
 # Past outcomes needed before k is measured instead of assumed.
 MIN_CALIBRATION = 100
+
+# The trend a moment is in: the 7-day change in units of the sigma the
+# market should have produced over the open hours in between.
+TREND_LOOKBACK = 168
+TREND_Z = 0.5
+TRENDS = ("up", "side", "down")
+# Past origins in the same trend needed before its own sides are used.
+MIN_TREND = 100
+# Each trend's (lower, upper) sides in sigma units, fitted on two years of
+# hourly gold by backtest.py (it prints this line). The bot's 30 days are too
+# few to measure them itself: that variant failed the backtest. Fitted
+# 2026-11-30 on 2024-07-10 to 2026-11-30; on those 743 evenings the band held
+# 81.2% (9.0% below, 9.8% above) and beat the centred one at p = 0.002.
+# Re-run Actions -> Backtest now and then and paste its new line here.
+TREND_SIDES = {"up": (-1.268, 1.62), "side": (-1.08, 1.093), "down": (-1.455, 1.498)}
+# What the bot shows: None for the centred band, or the sides above.
+BOT_TREND = TREND_SIDES
 
 RANGE_LOG_CAP = 120   # about four months of evenings
 # Ranges graded before the stored record is shown next to a new one.
@@ -105,14 +128,12 @@ def _quantile(values: list, q: float) -> float:
     return s[lo] + (s[hi] - s[lo]) * (pos - lo)
 
 
-def calibrate(rows: list, sigmas: list, hours: int = HORIZON_HOURS,
-              coverage: float = COVERAGE) -> tuple:
-    """(k, n): the `coverage` quantile of |standardised outcome| over every
-    past origin with a fair outcome, and how many there were. (NORMAL_K, n)
-    when n is below MIN_CALIBRATION."""
+def outcomes(rows: list, sigmas: list, hours: int = HORIZON_HOURS) -> list:
+    """(index, signed standardised outcome) for every past origin with a fair
+    outcome: log(after / price) / (sigma * sqrt(open hours))."""
     timeline = ([t for t, _ in rows], [p for _, p in rows])
-    z = []
-    for (t, p), sigma in zip(rows, sigmas):
+    out = []
+    for i, ((t, p), sigma) in enumerate(zip(rows, sigmas)):
         if sigma is None:
             continue
         after, status = predictor._outcome_price(timeline, t, hours)
@@ -121,19 +142,72 @@ def calibrate(rows: list, sigmas: list, hours: int = HORIZON_HOURS,
         m = open_hours(t, hours)
         if m == 0:
             continue
-        z.append(abs(math.log(after / p)) / (sigma * math.sqrt(m)))
+        out.append((i, math.log(after / p) / (sigma * math.sqrt(m))))
+    return out
+
+
+def calibrate(rows: list, sigmas: list, hours: int = HORIZON_HOURS,
+              coverage: float = COVERAGE, signed: list | None = None) -> tuple:
+    """(k, n): the `coverage` quantile of |standardised outcome| over every
+    past origin with a fair outcome, and how many there were. (NORMAL_K, n)
+    when n is below MIN_CALIBRATION."""
+    if signed is None:
+        signed = outcomes(rows, sigmas, hours)
+    z = [abs(v) for _, v in signed]
     if len(z) < MIN_CALIBRATION:
         return NORMAL_K, len(z)
     return _quantile(z, coverage), len(z)
 
 
+def trends(rows: list, sigmas: list, lookback: int = TREND_LOOKBACK) -> list:
+    """"up", "side" or "down" for each row, or None where it can't be told.
+
+    The change since the point nearest `lookback` hours earlier, divided by
+    sigma * sqrt(open hours in between): beyond +-TREND_Z it is a trend.
+    Scaling by sigma keeps a 1% week from counting as a trend in a jumpy
+    market and as nothing in a calm one.
+    """
+    times = [t for t, _ in rows]
+    window = timedelta(hours=lookback)
+    tolerance = max(predictor.TREND_MIN_TOLERANCE, window * predictor.TREND_TOLERANCE)
+    out = []
+    for i, ((t, p), sigma) in enumerate(zip(rows, sigmas)):
+        j = predictor._point_near(times, t - window, tolerance)
+        if sigma is None or j is None or j >= i:
+            out.append(None)
+            continue
+        span = round((t - times[j]).total_seconds() / 3600)
+        m = open_hours(times[j], span)
+        if m == 0:
+            out.append("side")
+            continue
+        z = math.log(p / rows[j][1]) / (sigma * math.sqrt(m))
+        out.append("up" if z >= TREND_Z else "down" if z <= -TREND_Z else "side")
+    return out
+
+
+def sides(values: list, coverage: float = COVERAGE) -> tuple:
+    """(lower, upper) quantiles of signed outcomes leaving (1 - coverage) / 2
+    out on each side, widened if need be so the band contains today's price."""
+    tail = (1 - coverage) / 2
+    return min(0.0, _quantile(values, tail)), max(0.0, _quantile(values, 1 - tail))
+
+
 def forecast(history: list, hours: int = HORIZON_HOURS,
-             coverage: float = COVERAGE, now: datetime | None = None) -> dict | None:
+             coverage: float = COVERAGE, now: datetime | None = None,
+             trend=None) -> dict | None:
     """The range for the next `hours`, or None if there isn't enough data.
 
     {"low", "high", "price", "pct", "hours", "coverage", "k", "calibrated",
      "open_hours"}. pct is the half-width in percent. With the market shut
     for the whole window there is nothing to forecast: {"closed": True}.
+
+    trend: None for the centred band. "window" measures each side from the
+    history's own origins in the current trend. A dict {trend: (lower,
+    upper)} supplies the sides (backtest.py builds one from longer history).
+    Either way the result gains "trend", "up_pct" and "down_pct"; it falls
+    back to the centred band when the trend can't be told or has fewer than
+    MIN_TREND past origins.
     """
     rows = _rows(history)
     if not rows:
@@ -146,19 +220,47 @@ def forecast(history: list, hours: int = HORIZON_HOURS,
     m = open_hours(now or t0, hours)
     if m == 0:
         return {"closed": True, "hours": hours}
-    k, n = calibrate(rows, sigmas, hours, coverage)
-    half = k * sigma * math.sqrt(m)
-    return {
+    signed = outcomes(rows, sigmas, hours)
+    k, n = calibrate(rows, sigmas, hours, coverage, signed)
+    scale = sigma * math.sqrt(m)
+    lo_z, hi_z, regime = -k, k, None
+    if trend is not None:
+        labels = trends(rows, sigmas)
+        regime = labels[-1]
+        found = None
+        if regime is not None and isinstance(trend, dict):
+            found = trend.get(regime)
+        elif regime is not None and trend == "window":
+            same = [v for i, v in signed if labels[i] == regime]
+            if len(same) >= MIN_TREND:
+                found = sides(same, coverage)
+        if found:
+            lo_z, hi_z = found
+        else:
+            regime = None
+    out = {
         "price": price,
-        "low": round(price * math.exp(-half), 2),
-        "high": round(price * math.exp(half), 2),
-        "pct": round((math.exp(half) - 1) * 100, 2),
+        "low": round(price * math.exp(lo_z * scale), 2),
+        "high": round(price * math.exp(hi_z * scale), 2),
+        "pct": round((math.exp(k * scale) - 1) * 100, 2),
         "hours": hours,
         "coverage": coverage,
         "k": round(k, 3),
         "calibrated": n >= MIN_CALIBRATION,
         "open_hours": m,
     }
+    # The same band in dollars per ounce, from spot at the same moment. The
+    # band is a move in percent, so it scales across; it is graded in baht.
+    last = predictor.priced_points(history)
+    usd = last[-1].get("usd_oz") if last and last[-1].get("thb_gram") == price else None
+    if usd:
+        out.update(usd_oz=usd, usd_low=round(usd * out["low"] / price, 2),
+                   usd_high=round(usd * out["high"] / price, 2))
+    if regime is not None:
+        out.update(trend=regime,
+                   up_pct=round((math.exp(hi_z * scale) - 1) * 100, 2),
+                   down_pct=round((1 - math.exp(lo_z * scale)) * 100, 2))
+    return out
 
 
 # ── Keeping score ───────────────────────────────────────────────
@@ -171,6 +273,8 @@ def record(model_data: dict, rng: dict | None, now_iso: str) -> bool:
     log.append({"ts": now_iso, "hours": rng["hours"], "price_at": rng["price"],
                 "low": rng["low"], "high": rng["high"],
                 "coverage": rng["coverage"], "resolved": False})
+    if rng.get("trend"):
+        log[-1]["trend"] = rng["trend"]
     model_data["ranges"] = log[-RANGE_LOG_CAP:]
     return True
 
@@ -227,8 +331,18 @@ def format_block(rng: dict | None, record_: dict | None, lang: str | None = None
     if not rng or rng.get("closed"):
         return ""
     cov = round(rng["coverage"] * 100)
-    text = i18n.t("range.line", lang, h=rng["hours"], cov=cov,
-                  low=rng["low"], high=rng["high"], pct=rng["pct"])
+    if rng.get("usd_low") and rng.get("usd_high"):
+        low, high = f"${rng['usd_low']:,.0f}", f"${rng['usd_high']:,.0f}/oz"
+    else:
+        low, high = f"฿{rng['low']:,.0f}", f"฿{rng['high']:,.0f}"
+    if rng.get("trend"):
+        text = i18n.t("range.line_trend", lang, h=rng["hours"], cov=cov,
+                      low=low, high=high, up=rng["up_pct"],
+                      down=rng["down_pct"],
+                      trend=i18n.t(f"range.trend_{rng['trend']}", lang))
+    else:
+        text = i18n.t("range.line", lang, h=rng["hours"], cov=cov,
+                      low=low, high=high, pct=rng["pct"])
     if record_:
         text += i18n.t("range.track", lang, inside=record_["inside"],
                        n=record_["n"], rate=record_["rate"], cov=cov)

@@ -202,3 +202,107 @@ def test_evening_summary_shows_and_records_the_range(monkeypatch):
     for chat in ("owner", "alice"):
         assert any("📏" in m for m in received.get(chat, [])), f"{chat} did not get the range"
     assert len(model["ranges"]) == 1 and model["ranges"][0]["resolved"] is False
+
+
+# ── Trend-aware range ───────────────────────────────────────────
+
+def _drift(n, drift, seed=0, start=datetime(2025, 1, 1), block=None):
+    """A walk with a steady drift per open hour. With `block`, the drift
+    flips sign every `block` hours: trends that persist, so the 7-day trend
+    really does say which way the next day leans."""
+    rnd, t0 = random.Random(seed), BKK.localize(start)
+    price, out = 4000.0, []
+    for i in range(n):
+        t = t0 + timedelta(hours=i)
+        d = drift if not block or (i // block) % 2 == 0 else -drift
+        if goldapi.market_should_be_open(t):
+            price *= 1 + d + rnd.gauss(0, 0.0015)
+        out.append({"ts": t.isoformat(), "thb_gram": round(price, 2),
+                    "hour": t.hour, "weekday": t.weekday()})
+    return out
+
+
+def _labels(history):
+    rows = rangecast._rows(history)
+    return rangecast.trends(rows, rangecast.ewma_sigmas(rows))
+
+
+def test_trend_is_read_from_the_week_in_sigma_units():
+    assert _labels(_drift(720, 0.0008))[-1] == "up"
+    assert _labels(_drift(720, -0.0008))[-1] == "down"
+    # Less than a week of history: no trend to tell.
+    assert _labels(_drift(150, 0.0008))[-1] is None
+
+
+def test_trend_band_leans_with_the_trend():
+    up = rangecast.forecast(_drift(720, 0.0008), trend="window")
+    assert up["trend"] == "up" and up["up_pct"] > up["down_pct"]
+    assert up["low"] <= up["price"] < up["high"]
+    down = rangecast.forecast(_drift(720, -0.0008), trend="window")
+    assert down["trend"] == "down" and down["down_pct"] > down["up_pct"]
+
+
+def test_trend_band_falls_back_to_centred_without_enough_of_that_trend():
+    history = _drift(720, 0.0008)
+    rng = rangecast.forecast(history, trend={"down": (-2.0, 1.0)})
+    assert "trend" not in rng
+    assert rng == rangecast.forecast(history)
+    rng = rangecast.forecast(history, trend={"up": (-0.5, 2.0)})
+    assert rng["trend"] == "up" and rng["up_pct"] > rng["down_pct"]
+
+
+def test_sides_always_contain_todays_price():
+    assert rangecast.sides([0.5 + i / 100 for i in range(200)]) == (0.0, rangecast._quantile(
+        [0.5 + i / 100 for i in range(200)], 0.9))
+
+
+def test_bot_uses_the_sides_fitted_on_two_years():
+    assert rangecast.BOT_TREND is rangecast.TREND_SIDES
+    assert set(rangecast.TREND_SIDES) == set(rangecast.TRENDS)
+    for lo, hi in rangecast.TREND_SIDES.values():
+        assert lo < 0 < hi
+    rng = rangecast.forecast(_drift(720, 0.0008), trend=rangecast.BOT_TREND)
+    assert rng["trend"] == "up" and rng["up_pct"] > rng["down_pct"]
+
+
+def test_trend_block_renders_in_every_language():
+    rng = {**_rng(3050.4, 3120.6), "trend": "up", "up_pct": 2.0, "down_pct": 1.1}
+    for lang in i18n.LANGUAGES:
+        text = rangecast.format_block(rng, None, lang)
+        assert "+2.0%" in text and "1.1%" in text and "3,050" in text
+        assert i18n.t("range.trend_up", lang) in text
+    md = {}
+    rangecast.record(md, rng, "2026-01-01T20:00:00+07:00")
+    assert md["ranges"][0]["trend"] == "up"
+
+
+def test_comparison_finds_no_lean_in_a_trendless_walk():
+    cmp = backtest.trend_comparison(_walk(24 * 300, 4))
+    assert cmp["n"] > 150
+    assert not any(v.get("ships") for v in cmp["variants"].values())
+    assert set(cmp["by_trend"]) <= set(rangecast.TRENDS)
+    assert "Trend-aware range" in backtest.format_trend(cmp)
+    for lo, hi in cmp["fitted"].values():
+        assert lo <= 0 <= hi
+    assert "TREND_SIDES = {" in backtest.format_trend(cmp)
+
+
+def test_comparison_rewards_a_lean_when_trends_persist():
+    cmp = backtest.trend_comparison(_drift(24 * 300, 0.0006, block=24 * 30))
+    assert cmp["variants"]["trend/all"]["gain"] > 0
+    moves = cmp["moves"]
+    assert moves["up"]["p50"] > 0 > moves["down"]["p50"]
+
+
+def test_range_is_shown_in_dollars_per_ounce_when_spot_is_known():
+    history = _walk(720)
+    history[-1]["usd_oz"] = 4200.0
+    rng = rangecast.forecast(history)
+    assert rng["usd_low"] < 4200.0 < rng["usd_high"]
+    assert abs(rng["usd_high"] / 4200.0 - rng["high"] / rng["price"]) < 1e-4
+    for lang in i18n.LANGUAGES:
+        text = rangecast.format_block(rng, None, lang)
+        assert f"${rng['usd_low']:,.0f}" in text and "/oz" in text and "฿" not in text
+    # Older rows without spot keep the baht band.
+    del history[-1]["usd_oz"]
+    assert "฿" in rangecast.format_block(rangecast.forecast(history), None, "en")

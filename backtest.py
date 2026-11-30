@@ -34,6 +34,7 @@ Needs requirements-ml.txt (numpy, scikit-learn). Never imported by the bot.
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import io
 import json
@@ -501,6 +502,201 @@ def format_range(cov: dict | None) -> str:
     ])
 
 
+# ── Trend-aware range ───────────────────────────────────────────
+#
+# Does knowing the 7-day trend tell us which way the next 24h band should
+# lean? Three bands are replayed on the same evenings:
+#
+#   centred    what the bot shows today: ±k sigma around the price.
+#   trend/30d  each side measured from the trailing 720 hours' own origins
+#              in the current trend: what the bot could switch to as is.
+#   trend/all  each side measured from every earlier origin in the same
+#              trend (an expanding window): what longer memory would buy.
+#
+# A trend band ships only if it is calibrated (80% overall, about 10% missed
+# on each side) AND beats the centred band on the interval score, a proper
+# scoring rule that charges for width and, ten times over, for each percent
+# a miss lands outside. Two candidates, so the bar is p < 0.05 / 2.
+
+TREND_VARIANTS = ("centred", "trend/30d", "trend/all")
+
+
+def _interval_score(low: float, high: float, after: float, price: float,
+                    coverage: float) -> float:
+    """Width plus 2/alpha times the miss, in percent of the price."""
+    alpha = 1 - coverage
+    score = (high - low) / price * 100
+    if after < low:
+        score += 2 / alpha * (low - after) / price * 100
+    elif after > high:
+        score += 2 / alpha * (after - high) / price * 100
+    return score
+
+
+def _two_sided(k: int, n: int, p: float) -> float:
+    return min(1.0, 2 * min(predictor._binomial_head(k, n, p),
+                            predictor._binomial_tail(k, n, p)))
+
+
+def trend_moves(history: list, hours: int = rangecast.HORIZON_HOURS) -> dict:
+    """How far gold actually went over the next `hours` from every hour in
+    each 7-day trend: {trend: {"n", "p10", "p50", "p90"}} in percent.
+    Hourly origins overlap, so n overstates the independent evidence."""
+    rows = rangecast._rows(history)
+    sigmas = rangecast.ewma_sigmas(rows)
+    labels = rangecast.trends(rows, sigmas)
+    timeline = ([t for t, _ in rows], [p for _, p in rows])
+    moves = {tr: [] for tr in rangecast.TRENDS}
+    for (t, p), label in zip(rows, labels):
+        if label is None or not goldapi.market_should_be_open(t):
+            continue
+        after, status = predictor._outcome_price(timeline, t, hours)
+        if status == "ok":
+            moves[label].append((after / p - 1) * 100)
+    q = rangecast._quantile
+    return {tr: {"n": len(v), "p10": q(v, 0.1), "p50": q(v, 0.5), "p90": q(v, 0.9)}
+            for tr, v in moves.items() if v}
+
+
+def trend_comparison(history: list, hour: int = RANGE_HOUR,
+                     window: int = FEATURE_WINDOW) -> dict | None:
+    """Replay the centred and both trend-aware bands on the same evenings."""
+    hours, coverage = rangecast.HORIZON_HOURS, rangecast.COVERAGE
+    rows = [h for h in predictor.priced_points(history)
+            if (t := predictor._entry_time(h)) is not None and t.tzinfo is not None]
+    rows.sort(key=lambda h: predictor._entry_time(h))
+    full = rangecast._rows(rows)
+    if len(full) != len(rows):
+        return None
+    times = [t for t, _ in full]
+    timeline = (times, [p for _, p in full])
+    sigmas = rangecast.ewma_sigmas(full)
+    labels = rangecast.trends(full, sigmas)
+    signed = rangecast.outcomes(full, sigmas, hours)
+    pools = {tr: [] for tr in rangecast.TRENDS}
+    ptr = 0
+    known = timedelta(hours=hours + 1)
+    evenings = []
+    for i, (t, price) in enumerate(full):
+        if t.astimezone(BANGKOK_TZ).hour != hour:
+            continue
+        while ptr < len(signed) and times[signed[ptr][0]] + known <= t:
+            j, z = signed[ptr]
+            if labels[j] is not None:
+                bisect.insort(pools[labels[j]], z)
+            ptr += 1
+        win = rows[max(0, i - window + 1):i + 1]
+        centred = rangecast.forecast(win)
+        if not centred or centred.get("closed"):
+            continue
+        after, status = predictor._outcome_price(timeline, t, hours)
+        if status != "ok":
+            continue
+        table = {tr: rangecast.sides(v, coverage) for tr, v in pools.items()
+                 if len(v) >= rangecast.MIN_TREND}
+        bands = {"centred": centred,
+                 "trend/30d": rangecast.forecast(win, trend="window"),
+                 "trend/all": rangecast.forecast(win, trend=table)}
+        evenings.append({"trend": labels[i], "price": price, "after": after,
+                         **{name: (b["low"], b["high"]) for name, b in bands.items()},
+                         "leaned": {name: bool(b.get("trend")) for name, b in bands.items()}})
+    if not evenings:
+        return None
+
+    def summary(name: str, subset: list) -> dict:
+        n = len(subset)
+        below = sum(e["after"] < e[name][0] for e in subset)
+        above = sum(e["after"] > e[name][1] for e in subset)
+        return {"n": n, "inside": n - below - above, "below": below, "above": above,
+                "mean_width": sum((e[name][1] - e[name][0]) / e["price"] * 100
+                                  for e in subset) / n,
+                "score": sum(_interval_score(*e[name], e["after"], e["price"], coverage)
+                             for e in subset) / n}
+
+    fitted = {}
+    for tr in rangecast.TRENDS:
+        same = [z for j, z in signed if labels[j] == tr]
+        if len(same) >= rangecast.MIN_TREND:
+            lo, hi = rangecast.sides(same, coverage)
+            fitted[tr] = (round(lo, 3), round(hi, 3))
+    out = {"n": len(evenings), "target": coverage, "variants": {}, "by_trend": {},
+           "moves": trend_moves(rows, hours), "fitted": fitted}
+    tail = (1 - coverage) / 2
+    for name in TREND_VARIANTS:
+        s = summary(name, evenings)
+        s["p_value"] = _two_sided(s["inside"], s["n"], coverage)
+        s["p_below"] = _two_sided(s["below"], s["n"], tail)
+        s["p_above"] = _two_sided(s["above"], s["n"], tail)
+        s["leaned"] = sum(e["leaned"][name] for e in evenings)
+        s["calibrated"] = min(s["p_value"], s["p_below"], s["p_above"]) >= predictor.EDGE_P_VALUE
+        if name != "centred":
+            d = [_interval_score(*e["centred"], e["after"], e["price"], coverage)
+                 - _interval_score(*e[name], e["after"], e["price"], coverage)
+                 for e in evenings]
+            mean = sum(d) / len(d)
+            var = sum((x - mean) ** 2 for x in d) / max(1, len(d) - 1)
+            se = math.sqrt(var / len(d)) if var > 0 else 0.0
+            s["gain"] = mean
+            s["p_better"] = (0.5 * math.erfc(mean / se / math.sqrt(2)) if se
+                             else (0.0 if mean > 0 else 1.0))
+            strict = predictor.EDGE_P_VALUE / (len(TREND_VARIANTS) - 1)
+            s["ships"] = s["calibrated"] and s["p_better"] < strict
+        out["variants"][name] = s
+    for tr in rangecast.TRENDS:
+        subset = [e for e in evenings if e["trend"] == tr]
+        if subset:
+            out["by_trend"][tr] = {name: summary(name, subset) for name in TREND_VARIANTS}
+    return out
+
+
+def format_trend(cmp: dict | None) -> str:
+    if not cmp:
+        return "\n## Trend-aware range\n\nNot enough history to replay it."
+    lines = ["", "## Trend-aware range (24h, evening)", "",
+             f"{cmp['n']} evenings, the same ones for every band.", "",
+             "| Band | Held | Missed below | Missed above | Mean width | Interval score | "
+             "Calibrated | Better than centred | Verdict |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for name, s in cmp["variants"].items():
+        n = s["n"]
+        cal = (f"{'✅' if s['calibrated'] else '⚠️'} p={s['p_value']:.2f} / "
+               f"{s['p_below']:.2f} / {s['p_above']:.2f}")
+        if name == "centred":
+            better, verdict = "–", "today's band"
+        else:
+            better = f"{s['gain']:+.3f} pts, p={s['p_better']:.3f}"
+            verdict = "✅ ships" if s["ships"] else "⚠️ keep centred"
+        lines.append(
+            f"| {name} | {_pct(s['inside'] / n)} | {_pct(s['below'] / n)} | "
+            f"{_pct(s['above'] / n)} | {s['mean_width']:.2f}% | {s['score']:.3f} | "
+            f"{cal} | {better} | {verdict} |")
+    lines += ["", "<details><summary>By 7-day trend</summary>", "",
+              "| Trend | Band | Evenings | Held | Missed below | Missed above | Mean width |",
+              "|---|---|---|---|---|---|---|"]
+    for tr, by in cmp["by_trend"].items():
+        for name, s in by.items():
+            n = s["n"]
+            lines.append(f"| {tr} | {name} | {n} | {_pct(s['inside'] / n)} | "
+                         f"{_pct(s['below'] / n)} | {_pct(s['above'] / n)} | "
+                         f"{s['mean_width']:.2f}% |")
+    lines += ["", "</details>", "",
+              "### How far gold went in the next 24h, by 7-day trend", "",
+              "| Trend | Hours | 10th pct | Median | 90th pct |", "|---|---|---|---|---|"]
+    for tr, m in cmp["moves"].items():
+        lines.append(f"| {tr} | {m['n']} | {m['p10']:+.2f}% | {m['p50']:+.2f}% | "
+                     f"{m['p90']:+.2f}% |")
+    lines += ["",
+              "Calibrated means all three two-sided tests pass at p ≥ 0.05: 80% "
+              "held, about 10% missed below, about 10% above. The interval score "
+              "is width plus ten times any miss, in percent (lower is better); "
+              "'better' is the centred band's score minus this one's, tested over "
+              "the evenings, and a band ships only at p < 0.025 (two candidates). "
+              "Trend is the 7-day change in sigma units: up ≥ +0.5, down ≤ −0.5.",
+              "", "Sides fitted on the whole history, for `rangecast.TREND_SIDES`:", "",
+              f"```python\nTREND_SIDES = {cmp.get('fitted')!r}\n```"]
+    return "\n".join(lines)
+
+
 # ── Output ──────────────────────────────────────────────────────
 
 def _pct(x: float) -> str:
@@ -627,20 +823,23 @@ def main(argv: list | None = None) -> int:
             json.dump(history, f)
 
     info = describe(history)
-    coverage = None
+    coverage = trend = None
     with contextlib.redirect_stdout(io.StringIO()):
         if args.compare:
             results = compare(history, args.folds, args.warmup, args.only)
             coverage = range_coverage(history)
+            trend = trend_comparison(history)
         else:
             results = evaluate(history, folds=args.folds, warmup=args.warmup)
     if args.compare:
-        print(format_comparison(info, results) + "\n" + format_range(coverage))
+        print(format_comparison(info, results) + "\n" + format_range(coverage)
+              + "\n" + format_trend(trend))
     else:
         print(format_report(info, results))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump({"info": info, "results": results, "range": coverage}, f, indent=2)
+            json.dump({"info": info, "results": results, "range": coverage,
+                       "trend_range": trend}, f, indent=2)
     return 0
 
 
