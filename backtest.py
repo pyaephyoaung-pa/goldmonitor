@@ -63,10 +63,12 @@ DAILY_HORIZONS = {"1d": 24, "5d": 120}
 # these keys; a candidate that needs them is skipped when they are absent.
 MACRO_SYMBOLS = {"dxy": "DX-Y.NYB", "us10y": "^TNX", "vix": "^VIX"}
 
-# One row per trading day for the daily candidates: 04:00 Bangkok is just after
-# the New York close (03:00 or 04:00 BKK depending on US DST), Tuesday to
-# Saturday in Bangkok being Monday to Friday in New York.
-DAILY_HOUR = 4
+# One row per trading day for the daily candidates: 03:00 Bangkok is the last
+# hour before the New York close (15:00 or 16:00 New York, depending on US
+# DST), Tuesday to Saturday in Bangkok being Monday to Friday in New York.
+# Not 04:00: in US summer that is 17:00 New York, the daily pause, and a row
+# there is a closed-market row that is never graded.
+DAILY_HOUR = 3
 DAILY_WEEKDAYS = {1, 2, 3, 4, 5}
 DEFAULT_FOLDS = 5
 # Share of the history, at the start, that is only ever trained on.

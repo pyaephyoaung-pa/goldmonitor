@@ -243,6 +243,13 @@ GradientBoosting classifier trained on historical features. Predicts price direc
 
 Accuracy is measured **out-of-sample** (train on the first 80%, score the most recent unseen 20%) and compared against a majority-class baseline. A horizon is only treated as a real signal when it beats that baseline (`✅edge`); otherwise it is labelled `⚠️no-edge` and the outlook says to treat the ML calls as noise. Until a model passes, the ML lines, the outlook and the live hit-rate go to the **owner only**; subscribers see a one-line note instead. More data does not change the verdict: the same model trained on two years of hourly gold, and the pretrained forecasters Chronos-Bolt and Chronos-2, all failed the same test. Gold is close to a random walk at the hourly scale, so do not be surprised when models show no edge — that is the honest result, not a bug.
 
+Only hours the market is **open** are graded, in training, in the live
+hit-rate and in `backtest.py`. The bot stores a point every hour, weekends
+included, and a call made while the market is shut is "graded" against the
+same frozen price, which counts as UP. Before this was fixed those free UP
+labels lifted the 4h baseline to 65% on two years of real gold and inflated
+every accuracy figure with it.
+
 The TA reading appears in the morning message, price alerts and `/price`; `/predict`
 shows it next to the ML outlook.
 

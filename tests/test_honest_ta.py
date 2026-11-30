@@ -38,9 +38,9 @@ import predictor
 BKK = pytz.timezone("Asia/Bangkok")
 
 
-def _walk(seed, n):
+def _walk(seed, n, start=datetime(2026, 1, 1)):
     """Hourly random walk with timestamps, as append_price writes it."""
-    rnd, t0 = random.Random(seed), BKK.localize(datetime(2026, 1, 1))
+    rnd, t0 = random.Random(seed), BKK.localize(start)
     price, out = 4000.0, []
     for i in range(n):
         ts = t0 + timedelta(hours=i)
@@ -209,7 +209,9 @@ def test_the_reading_names_its_timeframe():
 def _crash_and_recover(seed, n=720, every=48):
     """Noise, plus a sharp fall every two days that always recovers within a
     day. A reading that fires on the fall really does have an edge here."""
-    rnd, t0 = random.Random(seed), BKK.localize(datetime(2026, 1, 1))
+    # Starts on a Tuesday in Bangkok, so the 720 hours begin with a full
+    # trading week rather than a New Year holiday and a weekend.
+    rnd, t0 = random.Random(seed), BKK.localize(datetime(2026, 1, 6))
     price, out = 4000.0, []
     for i in range(n):
         phase = i % every
@@ -303,7 +305,9 @@ def test_a_stale_or_mangled_record_is_not_shown():
 def test_a_closed_market_is_not_graded(monkeypatch):
     """A weekend freezes both the reading and the price. Graded, it would
     count Friday's reading again every 24h and score each flat outcome UP."""
-    history = _walk(6, 220)
+    # From Tuesday 6 January in Bangkok, row 100 is the last hour before
+    # Friday's New York close, and 101-149 are the weekend.
+    history = _walk(6, 220, start=datetime(2026, 1, 6))
     for row in history[101:161]:  # 60 closed hours after Friday's close at 100
         row["thb_gram"] = history[100]["thb_gram"]
     monkeypatch.setattr(predictor, "analyze", lambda h: {

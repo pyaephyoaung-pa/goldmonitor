@@ -727,7 +727,10 @@ def main():
             model_data = storage.load_model_data()
             changed = predictor.resolve_predictions(model_data, history)
             pred = predictor.predict(history, model_data)
-            if pred.get("predictions"):
+            # Only while the market is open: a weekend evening's call is
+            # graded against a frozen price and would count as a free UP,
+            # the same flaw the training labels had (predictor._build_labels).
+            if pred.get("predictions") and goldapi.market_should_be_open(now):
                 predictor.record_predictions(model_data, pred, thb_gram)
                 changed = True
             # Tonight's expected range, and the record of the earlier ones.
