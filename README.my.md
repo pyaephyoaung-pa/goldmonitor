@@ -27,7 +27,7 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 | Command | Description |
 |---|---|
 | `/price` | 💰 လက်ရှိ ရွှေဈေး + quick TA + ထိုင်း ရွှေကုန်သည်အသင်း ကြေညာဈေး |
-| `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate |
+| `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate + 📏 နောက် 24 နာရီ ဈေးအပိုင်းအခြား |
 | `/chart [N]` | 📊 N-day ဈေး chart ပုံ (default 7, max 30) |
 | `/alert above\|below <USD/oz>` | 🎯 Spot အဆင့်ရောက်ရင် one-shot alert (max 5) |
 | `/alerts` | 📋 သင့် price alerts စာရင်း |
@@ -73,7 +73,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | အချိန် | Message |
 |---|---|
 | မနက် 6am–2pm (once) | 🌅 Open ဈေး + trend + TA reading (1h) |
-| ညနေ 8–9pm | 🌙 Summary + trends + portfolio + prediction |
+| ညနေ 8–9pm | 🌙 Summary + trends + portfolio + prediction + 📏 24h ဈေးအပိုင်းအခြား |
 | တနင်္ဂနွေ ညနေ | 📅 Weekly recap (week change, high/low, best/worst day) |
 | FOMC / CPI / NFP / PCE မထွက်ခင် ~2 နာရီ | 📅 တစ်ကြိမ်တည်း ကြိုတင်သတိပေးချက် |
 | Spot ဈေးက owner ရဲ့ ပျမ်းမျှ ဝယ်ဈေးကို ဖြတ်တဲ့အခါ | 💼 Owner သာ — အပေါ်/အောက် ဖြတ်တိုင်း တစ်ကြိမ် |
@@ -275,10 +275,31 @@ candidates is wired into the bot: one gets added only if it passes here on real
 data.
 
 Or run **Actions → Backtest → Run workflow**: it fetches two years of hourly
-gold and the three drivers and posts the comparison to the run's summary page. Yahoo has no hourly spot
-series, so that run uses COMEX futures (`GC=F`), which move with spot hour to
+gold and the three drivers and posts the comparison to the run's summary
+page. Yahoo has no hourly spot series, so that run uses COMEX futures (`GC=F`), which move with spot hour to
 hour but sit at a different level. The event calendar only starts in September
 2026, so the two event features carry no information before then.
+
+**📏 Expected range (everyone):** the direction is close to a coin flip, but how
+*far* gold is likely to move can be forecast, because volatility clusters.
+`/predict` and the evening summary show a band for the next 24h, centred on
+today's price:
+
+```
+📏 Next 24h likely range (80%): ฿3,050 – ฿3,120 (±1.1%)
+   Held 33/41 times so far (80%), aiming for 80%
+```
+
+The width comes from an EWMA of hourly volatility over market hours only, times
+the square root of the market hours left in the window (a Friday evening's 24h
+holds about 5, so its band is narrow, and a fully closed window shows no band).
+The multiplier is measured from the stored history, as the 80th percentile of
+how far the price actually travelled, rather than taken from a normal curve:
+gold's tails are fatter than that. Each evening's band is recorded and graded
+24h later, and the share that held is shown next to the next one.
+`backtest.py --compare` replays it over the whole history and flags it if it
+holds much less *or much more* often than 80%, since a band that is too wide
+is wrong too. It says nothing about direction.
 
 **Reliability:** price history is stored hourly (alert checks still run every 5
 minutes); if the monitor itself crashes, the owner gets a 🛑 Telegram alert instead
@@ -458,6 +479,7 @@ goldmonitor/
 ├── news.py                  # GDELT headlines — display only, no sentiment
 ├── i18n.py                  # Translation catalogue (en / my / th) + t()
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
+├── rangecast.py             # 24h expected-range forecast + its live record
 ├── backtest.py              # Offline walk-forward bench for the predictor
 ├── storage.py               # GitHub Gist persistent storage
 ├── goldapi.py               # Price + FX fetch, multi-source fallback (shared)

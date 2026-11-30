@@ -47,6 +47,7 @@ import pytz
 import events
 import goldapi
 import predictor
+import rangecast
 
 BANGKOK_TZ = pytz.timezone("Asia/Bangkok")
 
@@ -438,6 +439,66 @@ def compare(history: list, folds: int = DEFAULT_FOLDS,
     return out
 
 
+# ── The range forecast ──────────────────────────────────────────
+
+RANGE_HOUR = 20  # the evening summary, when the bot records its range
+
+
+def range_coverage(history: list, hour: int = RANGE_HOUR,
+                   window: int = FEATURE_WINDOW) -> dict | None:
+    """Replay the evening range forecast and count how often it held.
+
+    Each evening the forecast sees only the trailing `window` rows, like the
+    bot. Returns {"n", "inside", "rate", "target", "mean_pct", "p_value"},
+    where p_value is two-sided: a band that holds far MORE often than it
+    claims is too wide to be useful, and is as wrong as one that holds less.
+    """
+    rows = [h for h in predictor.priced_points(history)
+            if (t := predictor._entry_time(h)) is not None and t.tzinfo is not None]
+    rows.sort(key=lambda h: predictor._entry_time(h))
+    timeline = predictor._timeline(rows)
+    n = inside = 0
+    widths = []
+    for i, row in enumerate(rows):
+        t = predictor._entry_time(row)
+        if t.astimezone(BANGKOK_TZ).hour != hour:
+            continue
+        rng = rangecast.forecast(rows[max(0, i - window + 1):i + 1])
+        if not rng or rng.get("closed"):
+            continue
+        after, status = predictor._outcome_price(timeline, t, rng["hours"])
+        if status != "ok":
+            continue
+        n += 1
+        inside += rng["low"] <= after <= rng["high"]
+        widths.append(rng["pct"])
+    if not n:
+        return None
+    target = rangecast.COVERAGE
+    lo = predictor._binomial_head(inside, n, target)
+    hi = predictor._binomial_tail(inside, n, target)
+    return {"n": n, "inside": inside, "rate": inside / n, "target": target,
+            "mean_pct": sum(widths) / n, "p_value": min(1.0, 2 * min(lo, hi))}
+
+
+def format_range(cov: dict | None) -> str:
+    if not cov:
+        return "\n## Range forecast\n\nNot enough history to replay it."
+    verdict = ("✅ calibrated" if cov["p_value"] >= predictor.EDGE_P_VALUE
+               else "⚠️ off target")
+    return "\n".join([
+        "", "## Range forecast (24h, evening)", "",
+        "| Evenings | Held | Rate | Target | Mean half-width | p-value | Verdict |",
+        "|---|---|---|---|---|---|---|",
+        f"| {cov['n']} | {cov['inside']} | {_pct(cov['rate'])} | {_pct(cov['target'])} | "
+        f"±{cov['mean_pct']:.2f}% | {cov['p_value']:.3f} | {verdict} |",
+        "",
+        "Each evening's band sees only the trailing 720 hours, like the bot. "
+        "The p-value is two-sided: a band that holds far more often than it "
+        "claims is too wide, which is wrong too.",
+    ])
+
+
 # ── Output ──────────────────────────────────────────────────────
 
 def _pct(x: float) -> str:
@@ -564,16 +625,20 @@ def main(argv: list | None = None) -> int:
             json.dump(history, f)
 
     info = describe(history)
+    coverage = None
     with contextlib.redirect_stdout(io.StringIO()):
         if args.compare:
             results = compare(history, args.folds, args.warmup, args.only)
+            coverage = range_coverage(history)
         else:
             results = evaluate(history, folds=args.folds, warmup=args.warmup)
-    print(format_comparison(info, results) if args.compare
-          else format_report(info, results))
+    if args.compare:
+        print(format_comparison(info, results) + "\n" + format_range(coverage))
+    else:
+        print(format_report(info, results))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump({"info": info, "results": results}, f, indent=2)
+            json.dump({"info": info, "results": results, "range": coverage}, f, indent=2)
     return 0
 
 

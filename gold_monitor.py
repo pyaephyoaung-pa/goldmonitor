@@ -26,6 +26,7 @@ import i18n
 import news
 import storage
 import predictor
+import rangecast
 import regime
 import goldapi
 import bot_core
@@ -721,12 +722,20 @@ def main():
 
         # Prediction outlook + accuracy tracking (record tonight's prediction,
         # score matured ones so the bot reports its real hit-rate over time)
+        range_now, range_record = None, None
         if len(history) >= 15:
             model_data = storage.load_model_data()
             changed = predictor.resolve_predictions(model_data, history)
             pred = predictor.predict(history, model_data)
             if pred.get("predictions"):
                 predictor.record_predictions(model_data, pred, thb_gram)
+                changed = True
+            # Tonight's expected range, and the record of the earlier ones.
+            # One a day, so the record counts separate 24h windows.
+            changed = rangecast.resolve(model_data, history) or changed
+            range_record = rangecast.track(model_data)
+            range_now = rangecast.forecast(history, now=now)
+            if rangecast.record(model_data, range_now, now.isoformat()):
                 changed = True
             if changed:
                 # Flushed together with the day state at the end of the run.
@@ -773,6 +782,7 @@ def main():
                 if hit_parts:
                     extras += i18n.t("monitor.hit_rate", lang,
                                      parts=" | ".join(hit_parts))
+            extras += rangecast.format_block(range_now, range_record, lang)
             # Weekly recap — Sundays only
             if now.weekday() == 6:
                 extras += build_weekly_block(history, lang)
