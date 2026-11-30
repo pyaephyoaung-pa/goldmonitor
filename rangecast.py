@@ -65,9 +65,12 @@ TREND_Z = 0.5
 TRENDS = ("up", "side", "down")
 # Past origins in the same trend needed before its own sides are used.
 MIN_TREND = 100
-# What the bot shows: None for the centred band, "window" for the trend-aware
-# one measured from its own 30 days. Stays None unless the backtest passes.
-BOT_TREND = None
+# Each trend's (lower, upper) sides in sigma units, fitted on two years of
+# hourly gold by backtest.py (it prints this line). The bot's 30 days are too
+# few to measure them itself: that variant failed the backtest.
+TREND_SIDES = None
+# What the bot shows: None for the centred band, or the sides above.
+BOT_TREND = TREND_SIDES
 
 RANGE_LOG_CAP = 120   # about four months of evenings
 # Ranges graded before the stored record is shown next to a new one.

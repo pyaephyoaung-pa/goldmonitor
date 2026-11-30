@@ -613,8 +613,14 @@ def trend_comparison(history: list, hour: int = RANGE_HOUR,
                 "score": sum(_interval_score(*e[name], e["after"], e["price"], coverage)
                              for e in subset) / n}
 
+    fitted = {}
+    for tr in rangecast.TRENDS:
+        same = [z for j, z in signed if labels[j] == tr]
+        if len(same) >= rangecast.MIN_TREND:
+            lo, hi = rangecast.sides(same, coverage)
+            fitted[tr] = (round(lo, 3), round(hi, 3))
     out = {"n": len(evenings), "target": coverage, "variants": {}, "by_trend": {},
-           "moves": trend_moves(rows, hours)}
+           "moves": trend_moves(rows, hours), "fitted": fitted}
     tail = (1 - coverage) / 2
     for name in TREND_VARIANTS:
         s = summary(name, evenings)
@@ -685,7 +691,9 @@ def format_trend(cmp: dict | None) -> str:
               "is width plus ten times any miss, in percent (lower is better); "
               "'better' is the centred band's score minus this one's, tested over "
               "the evenings, and a band ships only at p < 0.025 (two candidates). "
-              "Trend is the 7-day change in sigma units: up ≥ +0.5, down ≤ −0.5."]
+              "Trend is the 7-day change in sigma units: up ≥ +0.5, down ≤ −0.5.",
+              "", "Sides fitted on the whole history, for `rangecast.TREND_SIDES`:", "",
+              f"```python\nTREND_SIDES = {cmp.get('fitted')!r}\n```"]
     return "\n".join(lines)
 
 

@@ -277,6 +277,9 @@ def test_comparison_finds_no_lean_in_a_trendless_walk():
     assert not any(v.get("ships") for v in cmp["variants"].values())
     assert set(cmp["by_trend"]) <= set(rangecast.TRENDS)
     assert "Trend-aware range" in backtest.format_trend(cmp)
+    for lo, hi in cmp["fitted"].values():
+        assert lo <= 0 <= hi
+    assert "TREND_SIDES = {" in backtest.format_trend(cmp)
 
 
 def test_comparison_rewards_a_lean_when_trends_persist():
