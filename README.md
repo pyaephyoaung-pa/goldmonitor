@@ -250,6 +250,26 @@ scores them once they mature (4h/12h/24h later) against the actual price. The re
 hit-rate appears in the owner's `/predict` and evening summary — so you can see whether
 the models work in the real world, not just in backtests.
 
+**Trying a new idea? Run the bench first.** `backtest.py` replays a long history
+through the same features, labels, model and edge test, but in **walk-forward
+folds**: train on everything before a block, score the block, move on, with an
+embargo so no training label reaches into the block it is scored on. The folds'
+independent windows are pooled into one binomial test, which has far more power
+than the daily 30-day gate. A change to the predictor should pass here before it ships.
+
+```bash
+pip install -r requirements-ml.txt
+python backtest.py --file goldmonitor-backup-2026-11-01.json   # a /backup file
+python backtest.py --yahoo 730 --save history-2y.json          # 2y hourly GC=F + THB=X
+python backtest.py --synthetic 4000                            # random walk smoke test
+```
+
+Or run **Actions → Backtest → Run workflow**: it fetches two years of hourly
+gold and posts the table to the run's summary page. Yahoo has no hourly spot
+series, so that run uses COMEX futures (`GC=F`), which move with spot hour to
+hour but sit at a different level. The event calendar only starts in September
+2026, so the two event features carry no information before then.
+
 **Reliability:** price history is stored hourly (alert checks still run every 5
 minutes); if the monitor itself crashes, the owner gets a 🛑 Telegram alert instead
 of silent failure; Telegram rate limits (429) are respected with retry; owner
@@ -428,6 +448,7 @@ goldmonitor/
 ├── news.py                  # GDELT headlines — display only, no sentiment
 ├── i18n.py                  # Translation catalogue (en / my / th) + t()
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
+├── backtest.py              # Offline walk-forward bench for the predictor
 ├── storage.py               # GitHub Gist persistent storage
 ├── goldapi.py               # Price + FX fetch, multi-source fallback (shared)
 ├── gold_format.py           # Price formatting helpers (shared)
@@ -444,7 +465,9 @@ goldmonitor/
 ├── requirements-dev.txt     # + pytest for tests
 ├── .github/workflows/
 │   ├── gold_monitor.yml     # Price check (cron)
-│   └── bot_commands.yml     # Command polling (fallback to webhook)
+│   ├── bot_commands.yml     # Command polling (fallback to webhook)
+│   ├── tests.yml            # pytest on every PR
+│   └── backtest.yml         # Manual: run backtest.py on 2y of hourly gold
 └── README.md
 ```
 
