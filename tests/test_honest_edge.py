@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 
 import pytz
 
+import goldapi
 import predictor
 
 BKK = pytz.timezone("Asia/Bangkok")
@@ -63,10 +64,16 @@ def test_pure_noise_does_not_show_an_edge():
 
 def test_a_real_edge_still_gets_through():
     """Zero false positives would also be scored by a flag that never fires.
-    A strong daily cycle is genuinely predictable at 4h and must be found."""
+    A strong daily cycle is genuinely predictable at 4h and must be found.
+
+    Weekend hours are no longer graded, so 720 stored hours hold only ~500
+    gradable ones, and the test finds this cycle in about two runs of three
+    (4 of these 6). It used to look surer because every frozen weekend hour
+    was a free UP label padding the sample.
+    """
     found = sum(_train(_walk(seed, 720, seasonal=0.004))["models"]["4h"]["has_edge"]
-                for seed in (0, 2, 3))
-    assert found >= 2, f"a real 4h edge was detected in only {found}/3 runs"
+                for seed in range(6))
+    assert found >= 3, f"a real 4h edge was detected in only {found}/6 runs"
 
 
 def test_24h_on_a_daily_cycle_is_not_an_edge():
@@ -148,8 +155,12 @@ def test_training_labels_equal_live_grading():
         timeline = predictor._timeline(hist)
         for hours in (4, 12, 24):
             for i in range(len(hist)):
-                assert predictor._build_labels(hist, i, hours, timeline) == \
-                    _graded(hist, i, hours), (skip, hours, i)
+                t = datetime.fromisoformat(hist[i]["ts"])
+                # Closed-market hours are not graded at all: the monitor no
+                # longer records a call then, and training skips the row.
+                want = _graded(hist, i, hours) if goldapi.market_should_be_open(t) else None
+                assert predictor._build_labels(hist, i, hours, timeline) == want, \
+                    (skip, hours, i)
 
 
 def test_horizon_is_wall_clock_hours_not_rows():
@@ -168,3 +179,15 @@ def test_a_label_across_a_long_gap_is_void():
     hist = [{"ts": (t0 + timedelta(hours=h)).isoformat(), "thb_gram": 100.0}
             for h in (0, 20)]                                  # 20h hole
     assert predictor._build_labels(hist, 0, 4) is None
+
+
+def test_a_call_made_while_the_market_is_shut_is_not_a_label():
+    """A weekend hour is graded against Friday's frozen close. That counted
+    as UP every time and padded the baseline to 65% on real gold."""
+    sat = BKK.localize(datetime(2026, 1, 10, 12))     # Saturday, market shut
+    tue = BKK.localize(datetime(2026, 1, 6, 12))      # Tuesday, market open
+    for t0 in (sat, tue):
+        hist = [{"ts": (t0 + timedelta(hours=h)).isoformat(), "thb_gram": 100.0}
+                for h in range(6)]
+        label = predictor._build_labels(hist, 0, 4)
+        assert label == (None if t0 is sat else 1)

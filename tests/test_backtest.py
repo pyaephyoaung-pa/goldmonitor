@@ -108,7 +108,8 @@ def test_report_renders_every_horizon():
 # ── Candidates: macro drivers and a daily view ──────────────────
 
 def test_macro_features_see_a_planted_dollar_signal():
-    history = backtest.synthetic(3000, 3, macro=True, macro_signal=1.5)
+    # Weekend hours are not graded, so this needs more rows than 24/7 data.
+    history = backtest.synthetic(4500, 3, macro=True, macro_signal=1.5)
     result = _evaluate(history, extract=backtest.with_macro((4, 24)), folds=3)
     assert result["4h"]["pooled"]["has_edge"] is True
     assert result["4h"]["pooled"]["p_value"] < 0.001
@@ -147,7 +148,7 @@ def test_daily_rows_are_new_york_trading_day_closes():
     rows = backtest.daily(backtest.synthetic(24 * 14, 0))
     assert len(rows) == 10  # two weeks, five trading days each
     for row in rows:
-        assert row["hour"] == 4 and row["weekday"] in {1, 2, 3, 4, 5}
+        assert row["hour"] == backtest.DAILY_HOUR and row["weekday"] in {1, 2, 3, 4, 5}
 
 
 def test_daily_edge_test_counts_days_not_hours(monkeypatch):

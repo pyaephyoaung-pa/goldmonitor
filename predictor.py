@@ -13,6 +13,7 @@ import math
 import pytz
 
 import events
+import goldapi
 import i18n
 from gold_format import usd_oz_suffix
 
@@ -523,6 +524,15 @@ def _build_labels(history: list, idx: int, horizon: int,
         return None
     t0 = _entry_time(entry)
     if t0 is None or t0.tzinfo is None:
+        return None
+    if not goldapi.market_should_be_open(t0):
+        # The bot stores a point every hour, weekends included, and spot does
+        # not move while the market is shut. A call made then is graded
+        # against the same frozen price, and _went_up counts "at or above"
+        # as UP, so every closed hour became a free UP label. On two years of
+        # real gold that lifted the 4h baseline to 65%, and every accuracy
+        # figure the bot showed was inflated with it. Only hours the market
+        # is open are something a forecast could be right or wrong about.
         return None
     price_after, status = _outcome_price(
         timeline if timeline is not None else _timeline(history), t0, horizon)
