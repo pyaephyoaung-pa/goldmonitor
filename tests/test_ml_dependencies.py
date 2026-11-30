@@ -75,7 +75,8 @@ def test_inference_path_imports_nothing_heavy():
     sys.meta_path.insert(0, guard)
     try:
         for name in ("predictor", "bot_core", "storage", "gold_format",
-                     "regime", "signals", "news", "events", "i18n", "goldapi"):
+                     "regime", "signals", "news", "events", "i18n", "goldapi",
+                     "rangecast"):
             sys.modules.pop(name, None)
             __import__(name)
         import predictor as fresh
@@ -88,7 +89,8 @@ def test_inference_path_imports_nothing_heavy():
         sys.meta_path.remove(guard)
         sys.modules.update(saved)
         for name in ("predictor", "bot_core", "storage", "gold_format",
-                     "regime", "signals", "news", "events", "i18n", "goldapi"):
+                     "regime", "signals", "news", "events", "i18n", "goldapi",
+                     "rangecast"):
             sys.modules.pop(name, None)
             __import__(name)
 

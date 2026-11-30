@@ -31,6 +31,7 @@ import i18n
 import news
 import storage
 import predictor
+import rangecast
 import regime
 import goldapi
 import signals
@@ -493,10 +494,14 @@ def cmd_predict(chat_id: str, lang: str):
 
     model_data = storage.load_model_data()
     # Score any matured predictions first so the hit-rate shown is current.
-    if predictor.resolve_predictions(model_data, history):
+    resolved = predictor.resolve_predictions(model_data, history)
+    resolved = rangecast.resolve(model_data, history) or resolved
+    if resolved:
         storage.save_model_data(model_data)
     prediction = predictor.predict(history, model_data, lang)
     prediction["hit_rates"] = predictor.prediction_hit_rates(model_data)
+    prediction["range_text"] = rangecast.format_block(
+        rangecast.forecast(history), rangecast.track(model_data), lang)
     is_owner = bool(TG_CHAT_ID) and str(chat_id) == str(TG_CHAT_ID)
     msg = predictor.format_prediction_message(prediction, lang, show_ml=is_owner)
     send_message(msg, chat_id)

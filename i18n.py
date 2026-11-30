@@ -335,6 +335,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "th": "📐 {days} วันที่ผ่านมา: ยังไม่มี {signal} ให้ตรวจสอบ",
     },
 
+    # The expected-range forecast (rangecast.py). A band, centred on today's
+    # price, that the close `h` hours from now should land in `cov`% of the
+    # time. It says nothing about direction.
+    "range.line": {
+        "en": "\n📏 Next {h}h likely range ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
+        "my": "\n📏 နောက် {h} နာရီ ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
+        "th": "\n📏 ช่วงราคาที่น่าจะเป็นใน {h} ชม. ข้างหน้า ({cov}%): ฿{low:,.0f} – ฿{high:,.0f} (±{pct}%)",
+    },
+    "range.track": {
+        "en": "\n   Held {inside}/{n} times so far ({rate}%), aiming for {cov}%",
+        "my": "\n   ယခုထိ အပိုင်းအခြားအတွင်း ရှိခဲ့တာ {inside}/{n} ကြိမ် ({rate}%)၊ ရည်မှန်းချက် {cov}%",
+        "th": "\n   ที่ผ่านมาราคาอยู่ในช่วง {inside}/{n} ครั้ง ({rate}%) เป้าหมาย {cov}%",
+    },
+
     # ── /chart ──────────────────────────────────────────────────
     "chart.no_data": {
         "en": "📊 Collecting data — not enough history for a chart yet",

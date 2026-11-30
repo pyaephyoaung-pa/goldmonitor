@@ -1386,6 +1386,12 @@ def format_prediction_message(prediction: dict, lang: str | None = None,
         lines.append(i18n.t("predict.ta_track_none", lang,
                             days=track["days"], signal=track["reading"]))
 
+    # The expected range (rangecast.py), rendered by the caller, which owns
+    # the range log. Shown to everyone: it claims a coverage, not a
+    # direction, and its own record sits next to it.
+    if prediction.get("range_text"):
+        lines.append(prediction["range_text"].lstrip("\n"))
+
     # ML Predictions
     if show and prediction.get("predictions"):
         lines.append("")
