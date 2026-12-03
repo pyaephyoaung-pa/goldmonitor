@@ -45,6 +45,9 @@ BANGKOK_TZ = backtest.BANGKOK_TZ
 P = predictor.EDGE_P_VALUE
 # A refit is suggested when any fitted side moves this far (sigma units).
 SIDES_DRIFT = 0.15
+# Live evenings needed before the headline judges the range on the live
+# record; below this the replayed month speaks for it.
+MIN_LIVE_RANGE = 15
 
 
 # ── The month ───────────────────────────────────────────────────
@@ -232,9 +235,32 @@ def _noise(n: int, p: float = rangecast.COVERAGE) -> float:
 def _range_row(label: str, s: dict | None) -> str:
     if not s:
         return f"| {label} | – | – | – | – | no graded evenings |"
+    if label.startswith("live") and s["n"] < MIN_LIVE_RANGE:
+        return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
+                f"{_pct(s['above'] / s['n'])} | too few evenings |")
     ok = min(s["p_value"], s["p_below"], s["p_above"]) >= P
     return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
             f"{_pct(s['above'] / s['n'])} | {'✅ on target' if ok else '⚠️ off target'} |")
+
+
+def _range_source(report: dict) -> tuple:
+    """(summary, label) the headline and trend table judge the range on: the
+    live record once it has MIN_LIVE_RANGE evenings, else the replayed month."""
+    live = report.get("live_range")
+    if live and live["n"] >= MIN_LIVE_RANGE:
+        return live, "live"
+    rep = report.get("replay_month")
+    if rep:
+        return rep, "replayed"
+    return live, "live"
+
+
+def _live_verdict(s: dict, tests: int) -> str:
+    """A live hit-rate counts only after a Bonferroni correction over the
+    horizons shown: three tests at p < 0.05 pass by chance one time in seven."""
+    if s["rate"] <= 0.5 or s["p_value"] >= P:
+        return "–"
+    return "✅" if s["p_value"] < P / max(1, tests) else "❔ likely chance"
 
 
 def headline(report: dict) -> list:
@@ -253,9 +279,8 @@ def headline(report: dict) -> list:
             + live_txt)
     elif live24:
         lines.append("**Direction:**" + live_txt)
-    rng = report.get("live_range") or report.get("replay_month")
+    rng, src = _range_source(report)
     if rng:
-        src = "live" if report.get("live_range") else "replayed"
         lines.append(
             f"**Range:** held {rng['inside']}/{rng['n']} evenings ({_pct(rng['rate'])}, "
             f"{src}) against an 80% target; ±{_noise(rng['n']):.0f} pts is normal "
@@ -280,9 +305,10 @@ def format_report(report: dict) -> str:
     out += ["", "## Direction (UP/DOWN calls)", "",
             "| Source | Horizon | Calls (bench: windows) | Hit rate | Baseline | p-value | Edge |",
             "|---|---|---|---|---|---|---|"]
-    for h, s in (report.get("live_direction") or {}).items():
+    live = report.get("live_direction") or {}
+    for h, s in live.items():
         out.append(f"| live, this month | {h} | {s['n']} | {_pct(s['rate'])} | 50.0% | "
-                   f"{s['p_value']:.3f} | {'✅' if s['p_value'] < P and s['rate'] > 0.5 else '–'} |")
+                   f"{s['p_value']:.3f} | {_live_verdict(s, len(live))} |")
     for h, p in (report.get("bench_direction") or {}).items():
         out.append(f"| bench, walk-forward | {h} | {p['n_eff']} | {_pct(p['accuracy'])} | "
                    f"{_pct(p['baseline'])} | {p['p_value']:.3f} | "
@@ -299,9 +325,11 @@ def format_report(report: dict) -> str:
         out.append(_range_row("replay, this month", report["replay_month"]))
         out.append(_range_row("replay, whole history", report["replay_all"]))
 
-    by = (report.get("live_range") or report.get("replay_month") or {}).get("by_trend")
+    src_range, src_label = _range_source(report)
+    by = (src_range or {}).get("by_trend")
     if by:
-        out += ["", "| 7-day trend | Evenings | Held | Below | Above |", "|---|---|---|---|---|"]
+        out += ["", f"By 7-day trend ({src_label}):", "",
+                "| 7-day trend | Evenings | Held | Below | Above |", "|---|---|---|---|---|"]
         for tr, s in by.items():
             out.append(f"| {tr} | {s['n']} | {s['inside']} | {s['below']} | {s['above']} |")
 
