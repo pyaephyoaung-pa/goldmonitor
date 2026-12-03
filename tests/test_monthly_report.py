@@ -95,3 +95,25 @@ def test_report_end_to_end_on_synthetic_history():
 def test_cli_needs_some_input():
     with pytest.raises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
         mr.main([])
+
+
+def _range(n, inside):
+    return {"n": n, "inside": inside, "below": n - inside, "above": 0,
+            "rate": inside / n, "by_trend": {}}
+
+
+def test_headline_judges_the_range_on_the_replay_until_live_has_enough():
+    report = {"live_range": _range(1, 1), "replay_month": _range(26, 21)}
+    line = next(x for x in mr.headline(report) if x.startswith("**Range:**"))
+    assert "21/26" in line and "replayed" in line
+    report["live_range"] = _range(mr.MIN_LIVE_RANGE, 12)
+    line = next(x for x in mr.headline(report) if x.startswith("**Range:**"))
+    assert f"12/{mr.MIN_LIVE_RANGE}" in line and "live" in line
+
+
+def test_live_edge_needs_the_corrected_threshold():
+    # 21/30 is p = 0.021: passes 0.05 alone, not 0.05 / 3.
+    s = {"n": 30, "correct": 21, "rate": 0.7, "p_value": mr._one_sided(21, 30)}
+    assert mr._live_verdict(s, 1) == "✅"
+    assert mr._live_verdict(s, 3) == "❔ likely chance"
+    assert mr._live_verdict({"rate": 0.4, "p_value": 0.9}, 3) == "–"
