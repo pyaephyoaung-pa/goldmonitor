@@ -235,6 +235,9 @@ def _noise(n: int, p: float = rangecast.COVERAGE) -> float:
 def _range_row(label: str, s: dict | None) -> str:
     if not s:
         return f"| {label} | – | – | – | – | no graded evenings |"
+    if label.startswith("live") and s["n"] < MIN_LIVE_RANGE:
+        return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
+                f"{_pct(s['above'] / s['n'])} | too few evenings |")
     ok = min(s["p_value"], s["p_below"], s["p_above"]) >= P
     return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
             f"{_pct(s['above'] / s['n'])} | {'✅ on target' if ok else '⚠️ off target'} |")

@@ -117,3 +117,9 @@ def test_live_edge_needs_the_corrected_threshold():
     assert mr._live_verdict(s, 1) == "✅"
     assert mr._live_verdict(s, 3) == "❔ likely chance"
     assert mr._live_verdict({"rate": 0.4, "p_value": 0.9}, 3) == "–"
+
+
+def test_a_short_live_range_record_gets_no_verdict():
+    s = {**_range(1, 1), "p_value": 1.0, "p_below": 1.0, "p_above": 1.0}
+    assert mr._range_row("live, this month", s).endswith("too few evenings |")
+    assert "on target" in mr._range_row("replay, this month", s)
