@@ -1,0 +1,81 @@
+name: Monthly Report
+
+# A one-page accuracy report for the month just ended (Bangkok time): the
+# bot's live UP/DOWN and range record from the Gist, the walk-forward bench on
+# two years of Yahoo hourly gold, the shipped range band replayed on the month,
+# and whether rangecast.TREND_SIDES needs a refit. See monthly_report.py.
+#
+# 00:00 UTC on the 1st is 07:00 in Bangkok. GitHub may start a scheduled run
+# late or skip it, so the report can also be started by hand (or by
+# workflow_dispatch from a scheduled task that then files the report).
+# The report shows only accuracy figures: this repo is public, and so are a
+# run's summary and artifacts.
+
+on:
+  schedule:
+    - cron: "0 0 1 * *"
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "YYYY-MM (Bangkok). Empty: last month"
+        default: ""
+
+permissions:
+  contents: read
+  # Only to publish the report as a check run (below).
+  checks: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-ml.txt
+
+      - name: Build the report
+        env:
+          GIST_GITHUB_TOKEN: ${{ secrets.GIST_GITHUB_TOKEN }}
+          GIST_ID:           ${{ secrets.GIST_ID }}
+          MONTH:             ${{ inputs.month }}
+        run: |
+          python monthly_report.py --yahoo 730 --gist ${MONTH:+--month "$MONTH"} \
+            --out report.md --json report.json > /dev/null
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # The same Markdown as a check run on the commit, so a scheduled task
+      # that files the report elsewhere can read it from the REST API alone:
+      # artifact downloads redirect to a storage host that not every client
+      # can reach. Read it from the run's head_sha with
+      #   gh api "repos/OWNER/REPO/commits/SHA/check-runs?check_name=Monthly%20accuracy%20report"
+      - name: Publish as a check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY' > check.json
+          import json
+          text = open("report.md", encoding="utf-8").read()
+          title = text.splitlines()[0].lstrip("# ").strip()
+          print(json.dumps({
+              "name": "Monthly accuracy report",
+              "head_sha": "${{ github.sha }}",
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": title, "summary": text[:65000]},
+          }))
+          PY
+          gh api "repos/${{ github.repository }}/check-runs" --input check.json > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monthly-report
+          path: |
+            report.md
+            report.json
