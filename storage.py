@@ -124,6 +124,15 @@ def _file_content(entry: dict) -> str | None:
 _gist_cache: dict | None = None
 _gist_failed = False            # rule 1/2: nothing has been read this run
 _unreadable_files: set = set()  # rule 2: listed, but its body could not be fetched
+# Rule 5: files read while the Gist could not be read. What the caller got is a
+# stand-in — an empty container, or load_bot_state's defaults — and a later
+# successful read clears _gist_failed, which used to let that stand-in be
+# written back. On 2026-11-24 a monitor run got a 401 for its first read (the
+# bot state, at import), then read fine, then saved the defaults it had been
+# handed: the Telegram offset, the rise threshold, the backup stamp and the
+# list of announced releases were erased. A file stays unwritable until it is
+# read again with fresh=True — the caller taking a real copy.
+_read_while_failed: set = set()
 
 
 def reset_cache():
@@ -132,6 +141,7 @@ def reset_cache():
     _gist_cache = None
     _gist_failed = False
     _unreadable_files.clear()
+    _read_while_failed.clear()
 
 
 def _gist_files(fresh: bool = False) -> dict:
@@ -159,6 +169,10 @@ def _writes_blocked(filenames) -> str | None:
     """Why writing these files now would be unsafe, or None if it is safe."""
     if _gist_failed:
         return "the Gist could not be read this run"
+    stand_ins = sorted(set(filenames) & _read_while_failed)
+    if stand_ins:
+        return (f"{', '.join(stand_ins)} was read while the Gist could not be "
+                f"read, so the copy being saved is a stand-in")
     unreadable = sorted(set(filenames) & _unreadable_files)
     if unreadable:
         return f"{', '.join(unreadable)} could not be fetched this run"
@@ -188,6 +202,10 @@ def _read_file(filename: str, fresh: bool = False) -> dict | list:
     `fresh` bypasses the per-run cache; see the note above it.
     """
     files = _gist_files(fresh)
+    if _gist_failed:
+        _read_while_failed.add(filename)        # rule 5
+    elif fresh:
+        _read_while_failed.discard(filename)    # a real copy, taken now
     if filename in files and filename not in _unreadable_files:
         try:
             entry = files[filename]
@@ -689,6 +707,24 @@ def load_bot_state() -> dict:
 
 def save_bot_state(state: dict) -> bool:
     return _write_file(BOT_STATE_FILE, state)
+
+
+def is_stand_in(filename: str) -> bool:
+    """True if this run's copy of `filename` was read while the Gist could not
+    be read (rule 5), so it is not the data and will not be written."""
+    return filename in _read_while_failed
+
+
+def reload_bot_state() -> dict | None:
+    """A real copy of the bot state, or None if the Gist still cannot be read.
+
+    For a caller holding a stand-in (is_stand_in): replace it with this
+    before saving, which rule 5 otherwise refuses.
+    """
+    state = _read_file(BOT_STATE_FILE, fresh=True)
+    if is_stand_in(BOT_STATE_FILE):
+        return None
+    return state or {"update_offset": 0, "drop_threshold": 0.5}
 
 
 # ── Model Data (stored predictions + training metadata) ────────

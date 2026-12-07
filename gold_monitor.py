@@ -49,15 +49,20 @@ GAP_THRESHOLD = float(os.environ.get("GAP_THRESHOLD", "1.0"))
 # very end of a run, so a failure here used to raise NameError there instead —
 # disabling the one check that notices a webhook silently swallowing every
 # command, and disabling it precisely when storage was already misbehaving.
+def _apply_thresholds(state: dict):
+    global DROP_THRESHOLD, RISE_THRESHOLD, GAP_THRESHOLD
+    if "drop_threshold" in state:
+        DROP_THRESHOLD = state["drop_threshold"]
+    if "rise_threshold" in state:
+        RISE_THRESHOLD = state["rise_threshold"]
+    if "gap_threshold" in state:
+        GAP_THRESHOLD = state["gap_threshold"]
+
+
 _bot_state: dict = {}
 try:
     _bot_state = storage.load_bot_state()
-    if "drop_threshold" in _bot_state:
-        DROP_THRESHOLD = _bot_state["drop_threshold"]
-    if "rise_threshold" in _bot_state:
-        RISE_THRESHOLD = _bot_state["rise_threshold"]
-    if "gap_threshold" in _bot_state:
-        GAP_THRESHOLD = _bot_state["gap_threshold"]
+    _apply_thresholds(_bot_state)
 except Exception as e:
     # Falling back to the defaults silently means the owner's /setthreshold is
     # ignored and the alert levels move, with nothing to say why.
@@ -468,6 +473,18 @@ def main():
     # ── Store Price History ─────────────────────────────────────
     history = storage.append_price(thb_gram, usd_oz, thb_rate)
     print(f"  History: {len(history)} data points stored")
+
+    # The bot state is read at import. If the Gist could not be read then, the
+    # copy is load_bot_state's defaults, and storage refuses to save it (rule
+    # 5) — so every once-only notice this run would be forgotten and repeated.
+    # The Gist has answered since (append_price reads fresh): take a real copy.
+    if storage.is_stand_in(storage.BOT_STATE_FILE):
+        fresh = storage.reload_bot_state()
+        if fresh is not None:
+            _bot_state.clear()
+            _bot_state.update(fresh)
+            _apply_thresholds(_bot_state)
+            print("  Bot state re-read: the import-time read had failed")
 
     # ── Day State ───────────────────────────────────────────────
     state = storage.load_day_state()
