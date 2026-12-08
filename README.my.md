@@ -77,7 +77,6 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | တနင်္ဂနွေ ညနေ | 📅 Weekly recap (week change, high/low, best/worst day) |
 | FOMC / CPI / NFP / PCE မထွက်ခင် ~2 နာရီ | 📅 တစ်ကြိမ်တည်း ကြိုတင်သတိပေးချက် |
 | Spot ဈေးက owner ရဲ့ ပျမ်းမျှ ဝယ်ဈေးကို ဖြတ်တဲ့အခါ | 💼 Owner သာ — အပေါ်/အောက် ဖြတ်တိုင်း တစ်ကြိမ် |
-| တစ်ပတ်တစ်ခါ၊ 21:00–24:00 BKK | 🗄 Owner သာ — `/backup` file |
 | ဈေးကွက်ဖွင့်ချိန် price source ရပ်သွားရင် | 🔀 Owner သာ — ပြန်မလှုပ်မချင်း တခြား source ကို ပြောင်းသုံး |
 
 > 🔄 Price checks run every **5 minutes, 24/7** — gold trades around the clock

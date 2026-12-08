@@ -1305,7 +1305,7 @@ def send_backup(chat_id: str, lang: str) -> bool:
 
 
 def cmd_backup(chat_id: str, lang: str):
-    """Owner: the backup file now, instead of waiting for the weekly one."""
+    """Owner: the backup file, on request (there is no scheduled one)."""
     send_backup(chat_id, lang)
 
 

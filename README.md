@@ -77,7 +77,6 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | Sunday evening | 📅 Weekly recap (week change, high/low, best/worst day) |
 | ~2h before FOMC / CPI / NFP / PCE | 📅 One-time heads-up for the release |
 | Spot crosses the owner's average cost | 💼 Owner only — above or below, once per crossing |
-| Once a week, 21:00–24:00 BKK | 🗄 Owner only — the `/backup` file |
 | A price source freezes in trading hours | 🔀 Owner only — the bot switches to the other source until it moves |
 
 > 🔄 Price checks run every **5 minutes, 24/7** — gold trades around the clock
