@@ -40,14 +40,19 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-ml.txt
 
+      # The headline also goes to the owner's Telegram (--telegram), with a
+      # link back to this run: on GitHub alone, nobody reads it.
       - name: Build the report
         env:
-          GIST_GITHUB_TOKEN: ${{ secrets.GIST_GITHUB_TOKEN }}
-          GIST_ID:           ${{ secrets.GIST_ID }}
-          MONTH:             ${{ inputs.month }}
+          GIST_GITHUB_TOKEN:  ${{ secrets.GIST_GITHUB_TOKEN }}
+          GIST_ID:            ${{ secrets.GIST_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+          MONTH:              ${{ inputs.month }}
+          RUN_URL:            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python monthly_report.py --yahoo 730 --gist ${MONTH:+--month "$MONTH"} \
-            --out report.md --json report.json > /dev/null
+            --out report.md --json report.json --telegram --link "$RUN_URL" > /dev/null
           cat report.md >> "$GITHUB_STEP_SUMMARY"
 
       # The same Markdown as a check run on the commit, so a scheduled task
