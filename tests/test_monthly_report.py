@@ -123,3 +123,47 @@ def test_a_short_live_range_record_gets_no_verdict():
     s = {**_range(1, 1), "p_value": 1.0, "p_below": 1.0, "p_above": 1.0}
     assert mr._range_row("live, this month", s).endswith("too few evenings |")
     assert "on target" in mr._range_row("replay, this month", s)
+
+
+# ── The headline reaches the owner ──────────────────────────────
+
+_REPORT = {"month": "2026-11",
+           "bench_direction": {"24h": {"has_edge": False}},
+           "live_direction": {"24h": {"correct": 19, "n": 30, "rate": 19 / 30}}}
+
+
+def test_the_telegram_text_is_the_headline_in_html():
+    text = mr.telegram_text(_REPORT, "https://github.com/o/r/actions/runs/1?a=1&b=2")
+    assert text.startswith("📊 <b>Gold Monitor accuracy, 2026-11</b>")
+    assert "• <b>Direction:</b> still a coin flip" in text and "19/30" in text
+    assert "**" not in text
+    assert '<a href="https://github.com/o/r/actions/runs/1?a=1&amp;b=2">Full report</a>' in text
+
+
+def test_headline_text_is_escaped(monkeypatch):
+    monkeypatch.setattr(mr, "headline", lambda report: ["**Range:** held <80% & more"])
+    assert "• <b>Range:</b> held &lt;80% &amp; more" in mr.telegram_text(_REPORT)
+
+
+def test_cli_sends_it_to_the_owner(monkeypatch, tmp_path):
+    import bot_core
+    sent = []
+    monkeypatch.setattr(bot_core, "TG_BOT_TOKEN", "x")
+    monkeypatch.setattr(bot_core, "TG_CHAT_ID", "OWNER")
+    monkeypatch.setattr(bot_core, "send_message",
+                        lambda text, chat_id="", **kw: sent.append((chat_id, text)) or {"ok": True})
+    model = tmp_path / "model.json"
+    model.write_text('{"predictions": [], "ranges": []}', encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert mr.main(["--model-data", str(model), "--month", "2026-11",
+                        "--telegram", "--link", "https://example.test/run"]) == 0
+    assert sent and sent[0][0] == "OWNER" and "Full report" in sent[0][1]
+
+
+def test_no_telegram_credentials_is_not_a_failure(monkeypatch, tmp_path):
+    import bot_core
+    monkeypatch.setattr(bot_core, "TG_BOT_TOKEN", "")
+    model = tmp_path / "model.json"
+    model.write_text('{"predictions": [], "ranges": []}', encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert mr.main(["--model-data", str(model), "--telegram"]) == 0

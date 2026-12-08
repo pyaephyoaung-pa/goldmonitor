@@ -24,16 +24,20 @@ about ±17 points (two standard errors) by chance alone. The report says so
 instead of raising alarms.
 
 Run monthly by .github/workflows/monthly-report.yml. Needs requirements-ml.txt
-for the bench. Never imported by the bot.
+for the bench. Never imported by the bot. With --telegram the headline also goes
+to the owner's Telegram: a report that only sits on GitHub is a report nobody
+opens.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import html
 import io
 import json
 import math
+import re
 import sys
 from datetime import datetime, timedelta
 
@@ -371,6 +375,33 @@ def _load_model_data(args) -> dict | None:
     return None
 
 
+def telegram_text(report: dict, link: str | None = None) -> str:
+    """The headline as a Telegram message (HTML) for the owner."""
+    lines = [f"📊 <b>Gold Monitor accuracy, {html.escape(report['month'])}</b>"]
+    for line in headline(report):
+        lines.append("• " + re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(line)))
+    if link:
+        lines.append(f'<a href="{html.escape(link, quote=True)}">Full report</a>')
+    return "\n".join(lines)
+
+
+def send_to_owner(text: str) -> bool:
+    """Send `text` to the owner's Telegram. False, with a note, if it did not go.
+
+    Never fails the run: the report itself is built and published either way.
+    """
+    import bot_core  # the bot's sender (HTML fallback, 429 retry); only needed here
+    if not (bot_core.TG_BOT_TOKEN and bot_core.TG_CHAT_ID):
+        print("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set: report not sent",
+              file=sys.stderr)
+        return False
+    resp = bot_core.send_message(text, bot_core.TG_CHAT_ID)
+    if not (resp and resp.get("ok")):
+        print("Telegram did not accept the report", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = parser.add_mutually_exclusive_group()
@@ -383,6 +414,9 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--month", help="YYYY-MM; default: last month in Bangkok time")
     parser.add_argument("--out", help="write the Markdown report here too")
     parser.add_argument("--json", help="write the raw numbers here")
+    parser.add_argument("--telegram", action="store_true",
+                        help="send the headline to the owner (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)")
+    parser.add_argument("--link", help="with --telegram: where the full report is")
     args = parser.parse_args(argv)
 
     start, end = month_bounds(args.month)
@@ -408,6 +442,8 @@ def main(argv: list | None = None) -> int:
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, default=str)
+    if args.telegram:
+        send_to_owner(telegram_text(report, args.link))
     return 0
 
 
