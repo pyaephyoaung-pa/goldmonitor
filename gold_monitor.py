@@ -309,33 +309,6 @@ def failover_if_frozen(thb_gram: float, usd_oz: float, thb_rate: float,
     return goldapi.thb_per_gram(alt, thb_rate), alt, changed
 
 
-# ── Weekly backup to the owner ──────────────────────────────────
-# storage.backup_snapshot, sent as a file once a week in the BKK evening.
-# Half a day of slack keeps it on the same evening each week instead of
-# drifting later by a run or two every time.
-
-BACKUP_EVERY_DAYS = 7
-BACKUP_HOURS = range(21, 24)
-
-
-def send_weekly_backup(now: datetime) -> bool:
-    """True when a backup went out and _bot_state should be saved."""
-    if not TG_CHAT_ID or now.hour not in BACKUP_HOURS:
-        return False
-    last = _bot_state.get("backup_sent_at")
-    try:
-        if last and (now - datetime.fromisoformat(last)).total_seconds() < (
-                BACKUP_EVERY_DAYS - 0.5) * 86400:
-            return False
-    except (TypeError, ValueError):
-        pass  # unreadable stamp: send, rather than never again
-    if not bot_core.send_backup(TG_CHAT_ID, storage.get_user_lang(TG_CHAT_ID)):
-        return False
-    _bot_state["backup_sent_at"] = now.isoformat()
-    print("  Weekly backup sent to the owner")
-    return True
-
-
 # ── Heads-up before a scheduled release ─────────────────────────
 #
 # The calendar only reached people as a banner on an alert or a line in the
@@ -909,14 +882,14 @@ def main():
             print("[ML] Model data saved to Gist")
 
     # ── One-off notices ─────────────────────────────────────────
-    # A heads-up before each release, the owner's average-cost crossing and
-    # the weekly backup. Each remembers what it did in _bot_state, so none
-    # repeats — saved together with any source switch made above.
+    # A heads-up before each release, and the owner's average-cost crossing.
+    # Each remembers what it did in _bot_state, so neither repeats — saved
+    # together with any source switch made above. (The weekly backup file was
+    # dropped at the owner's request on 2026-12-08; /backup still sends one.)
     try:
         headsup = announce_upcoming_events(now)
         cost = alert_owner_on_cost_cross(thb_gram)
-        backup = send_weekly_backup(now)
-        if headsup or cost or backup or failover_changed:
+        if headsup or cost or failover_changed:
             storage.save_bot_state(_bot_state)
     except Exception as e:
         print(f"[monitor] notices failed: {e}")

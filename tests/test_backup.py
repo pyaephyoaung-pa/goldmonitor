@@ -1,7 +1,8 @@
 """The owner's data had one copy: the Gist. A deleted or corrupted Gist, or a
 bad write, would have taken the ledger, the subscribers and their settings
-with it. The owner now gets a backup file every week, and on /backup, and
-restore_backup.py puts one back.
+with it. /backup sends the owner a backup file, and restore_backup.py puts
+one back. (A weekly file went out unasked from 2026-10-26 until the owner
+turned it off on 2026-12-08.)
 """
 import datetime as _dt
 import json
@@ -82,36 +83,6 @@ def test_backup_is_an_owner_command():
     assert "/backup" in bot_core.OWNER_COMMANDS and "/backup" not in bot_core.PUBLIC_COMMANDS
 
 
-# ── Once a week ─────────────────────────────────────────────────
-
-def _at(day, hour):
-    return BKK.localize(_dt.datetime(2026, 11, day, hour, 5))
-
-
-@pytest.fixture
-def weekly(monkeypatch, gist, telegram):
-    monkeypatch.setattr(gold_monitor, "_bot_state", {})
-    monkeypatch.setattr(gold_monitor, "TG_CHAT_ID", "OWNER")
-    monkeypatch.setattr(storage, "get_user_lang", lambda cid: "en")
-    return telegram
-
-
-def test_it_goes_out_weekly_in_the_evening(weekly):
-    send = gold_monitor.send_weekly_backup
-    assert send(_at(1, 14)) is False            # not in the evening window
-    assert send(_at(1, 21)) is True             # first evening: send
-    assert send(_at(1, 22)) is False            # same evening
-    assert send(_at(5, 21)) is False            # four days on
-    assert send(_at(8, 21)) is True             # a week on
-    assert len(weekly["docs"]) == 2
-
-
-def test_a_failed_send_is_retried_next_run(weekly, monkeypatch):
-    monkeypatch.setattr(bot_core, "send_backup", lambda cid, lang: False)
-    assert gold_monitor.send_weekly_backup(_at(1, 21)) is False
-    assert "backup_sent_at" not in gold_monitor._bot_state
-
-
 # ── Restoring ───────────────────────────────────────────────────
 
 @pytest.fixture
@@ -160,3 +131,15 @@ def test_other_files_are_refused(tmp_path, patches, gist):
     other = tmp_path / "x.json"
     other.write_text('{"files": {}}', encoding="utf-8")
     assert restore_backup.main([str(other), "--apply"]) == 2 and patches == []
+
+
+def test_the_monitor_sends_no_backup_unasked(monkeypatch):
+    """The owner turned the weekly file off (2026-12-08); /backup remains."""
+    import predictor
+    from test_ml_dependencies import _store_with_history, _training_run
+    calls = []
+    monkeypatch.setattr(predictor, "ml_available", lambda: False)
+    monkeypatch.setattr(bot_core, "send_backup", lambda cid, lang: calls.append(cid) or True)
+    _training_run(monkeypatch, _store_with_history(),
+                  at=BKK.localize(_dt.datetime(2026, 6, 18, 21, 5)))   # the old window
+    assert calls == []
