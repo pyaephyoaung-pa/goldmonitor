@@ -13,6 +13,7 @@ import statistics
 import pytz
 
 import bot_core
+import i18n
 import longrange
 import predictor
 import storage
@@ -244,16 +245,28 @@ def test_cmd_predict_reads_the_stored_calibration_and_headlines(monkeypatch):
 
 # ── The nightly job ─────────────────────────────────────────────
 
+def _fetch_by_symbol(symbol=longrange.SYMBOL):
+    """Gold for GC=F, a baht rate around 33 for THB=X, on the same days."""
+    if symbol == longrange.FX_SYMBOL:
+        return _walk(1600, seed=11, vol=0.003, start=33.0)
+    return _walk(1600)
+
+
 def test_the_nightly_run_stores_a_calibration(monkeypatch):
     monkeypatch.setattr(predictor, "ml_available", lambda: False)
-    monkeypatch.setattr(longrange, "fetch_daily_closes", lambda: _walk(1600))
+    monkeypatch.setattr(longrange, "fetch_daily_closes", _fetch_by_symbol)
+    store = _store_with_history()
+    store[storage.MODEL_DATA_FILE] = {"long_range_tried": "2026-06-17T05:00:00+07:00"}
 
-    _, files = _training_run(monkeypatch, _store_with_history())
+    _, files = _training_run(monkeypatch, store)
 
-    cal = files[storage.MODEL_DATA_FILE]["long_range"]
+    stored = files[storage.MODEL_DATA_FILE]
+    cal = stored["long_range"]
     assert cal["version"] == longrange.VERSION
     assert cal["computed"].startswith("2026-06-18")
     assert set(cal["horizons"]) == {"1w", "1m", "3m", "6m"}
+    assert set(cal["thb"]["horizons"]) == {"1w", "1m", "3m", "6m"}
+    assert "long_range_tried" not in stored, "a success clears the failure mark"
 
 
 def test_it_is_calibrated_once_a_day(monkeypatch):
@@ -294,3 +307,299 @@ def test_a_failing_calibration_does_not_cost_the_retrain(monkeypatch):
     _, files = _training_run(monkeypatch, _store_with_history())
 
     assert files[storage.MODEL_DATA_FILE]["last_trained"].startswith("2026-06-18")
+
+
+# ── Baht bar prices ─────────────────────────────────────────────
+
+def _cal_thb(**over):
+    cal = _cal(**over)
+    cal["thb"] = {"asof": "2026-12-09", "closes": 5082, "horizons": {
+        k: dict(v, held=v["held"] + 1, sigma=v["sigma"] * 0.95)
+        for k, v in cal["horizons"].items()}}
+    return cal
+
+
+def test_baht_rows_pair_gold_and_the_rate_by_day_and_drop_misprints():
+    day = 86400
+    gold = [(0, 3000.0), (day, 3010.0), (2 * day, 3020.0), (3 * day, 3030.0)]
+    fx = [(3600, 33.0), (day + 3600, 1.0), (3 * day + 7200, 32.5)]
+    assert longrange.baht_rows(gold, fx) == [(0, 3000.0 * 33.0), (3 * day, 3030.0 * 32.5)]
+
+
+def test_refresh_keeps_the_dollar_bands_when_the_baht_rate_fails(monkeypatch):
+    monkeypatch.setattr(longrange, "fetch_daily_closes",
+                        lambda symbol=longrange.SYMBOL:
+                        [] if symbol == longrange.FX_SYMBOL else _walk(1600))
+    cal = longrange.refresh(NOW)
+    assert cal and "thb" not in cal
+    assert longrange.bands(cal, 60000.0, "thb") == []
+
+
+def test_bar_lines_use_the_baht_calibration_on_the_bar_price():
+    block = longrange.format_block(_cal_thb(), HISTORY_USD, "en", now=NOW)
+    assert block.count("🏪 Bar") == 4
+    assert "before the shop's buy/sell spread" in block
+    bar = longrange.gold_breakdown(4000.0)["baht_9650"]
+    week = longrange.bands(_cal_thb(), bar, "thb")[0]
+    assert longrange.fmt(week["low"]) in block and longrange.fmt(week["high"]) in block
+    assert "held 81%" in block, "the baht record, not the dollar one"
+
+
+def test_without_a_baht_calibration_there_are_no_bar_lines():
+    block = longrange.format_block(_cal(), HISTORY_USD, "en", now=NOW)
+    assert "🏪" not in block
+
+
+def test_bar_lines_render_in_every_language():
+    for lang in ("en", "my", "th"):
+        block = longrange.format_block(_cal_thb(), HISTORY_USD, lang, now=NOW)
+        assert block.count("🏪") == 5, (lang, block)
+
+
+# ── The weekly live record ──────────────────────────────────────
+
+SUNDAY = BKK.localize(_dt.datetime(2026, 12, 6, 20, 0))
+
+
+def _hourly(start, hours, usd=3800.0, step=0.0, thb_per_usd=1.07):
+    return [{"ts": (start + _dt.timedelta(hours=i)).isoformat(),
+             "thb_gram": (usd + step * i) * thb_per_usd, "usd_oz": usd + step * i}
+            for i in range(hours)]
+
+
+def _evening_store(at, model_data, hours=150):
+    """A quiet evening at `at`, ending at the price _training_run serves
+    (฿4,500/g, $2,400/oz), so no rise or drop alert crowds the summary. It
+    creeps rather than sits flat: a flat feed trips the frozen-source
+    failover, which would go looking for another price online."""
+    step = 0.05
+    return {
+        storage.PRICE_HISTORY_FILE: _hourly(at - _dt.timedelta(hours=hours), hours,
+                                            usd=2400.0 - step * hours, step=step,
+                                            thb_per_usd=4500.0 / 2400.0),
+        storage.DAY_STATE_FILE: {
+            "date": at.strftime("%Y-%m-%d"), "open_price": 4500.0, "day_low": 4500.0,
+            "day_high": 4500.0, "prev_close": 4500.0, "last_price": 4500.0,
+            "morning_sent": True, "evening_sent": False, "notified_gap": True},
+        storage.MODEL_DATA_FILE: model_data,
+    }
+
+
+def _evening_run(monkeypatch, store, at):
+    import gold_monitor
+    monkeypatch.setattr(predictor, "ml_available", lambda: False)
+    monkeypatch.setattr(gold_monitor.news, "fetch_headlines", lambda *a, **k: [])
+    # The evening flushes model data with the day state in one multi-file
+    # write; send it through the single-file stub _training_run installs.
+    monkeypatch.setattr(storage, "_write_files",
+                        lambda d: all(storage._write_file(f, v) for f, v in d.items()))
+    return _training_run(monkeypatch, store, at=at)
+
+
+def test_the_week_band_is_the_1w_band_on_the_latest_price():
+    history = _hourly(SUNDAY - _dt.timedelta(hours=5), 6)
+    band = longrange.week_band(_cal_thb(), history, NOW)
+    assert band["key"] == "1w" and band["basis"] == "usd" and band["price"] == 3800.0
+    assert band["low"] < 3800.0 < band["high"]
+    assert band["bar"]["low"] < band["bar"]["high"]
+    assert longrange.week_band(_cal(version=0), history, NOW) is None
+
+
+def test_a_sunday_band_is_stored_once():
+    md = {}
+    band = {"basis": "usd", "price": 3800.0, "low": 3600.0, "high": 4000.0}
+    assert longrange.record_week(md, band, SUNDAY.isoformat())
+    assert not longrange.record_week(md, band, (SUNDAY + _dt.timedelta(hours=1)).isoformat())
+    assert not longrange.record_week(md, None, SUNDAY.isoformat())
+    assert md["week_ranges"] == [{"ts": SUNDAY.isoformat(), "basis": "usd", "price_at": 3800.0,
+                                  "low": 3600.0, "high": 4000.0, "resolved": False}]
+
+
+def test_the_log_keeps_two_years_of_sundays():
+    md = {"week_ranges": [{"ts": f"2020-01-{i % 28 + 1:02d}x{i}", "resolved": True}
+                          for i in range(longrange.WEEK_LOG_CAP)]}
+    longrange.record_week(md, {"basis": "usd", "price": 1.0, "low": 0.9, "high": 1.1},
+                          SUNDAY.isoformat())
+    assert len(md["week_ranges"]) == longrange.WEEK_LOG_CAP
+    assert md["week_ranges"][-1]["ts"] == SUNDAY.isoformat()
+
+
+def _logged(low=3600.0, high=4000.0, ts=None, basis="usd"):
+    return {"week_ranges": [{"ts": ts or SUNDAY.isoformat(), "basis": basis,
+                             "price_at": 3800.0, "low": low, "high": high, "resolved": False}]}
+
+
+def test_a_week_is_graded_on_the_price_seven_days_later():
+    md = _logged()
+    early = _hourly(SUNDAY, 7 * 24)                       # ends an hour short
+    assert not longrange.resolve_weeks(md, early)
+    assert md["week_ranges"][0]["resolved"] is False
+
+    full = _hourly(SUNDAY, 7 * 24 + 2, usd=3800.0, step=1.5)
+    assert longrange.resolve_weeks(md, full)
+    r = md["week_ranges"][0]
+    assert r["actual"] == 3800.0 + 1.5 * 7 * 24 and r["inside"] is False
+    assert longrange.week_track(md) == {"n": 1, "inside": 0, "rate": 0}
+
+
+def test_a_week_inside_its_band_counts_as_held():
+    md = _logged()
+    longrange.resolve_weeks(md, _hourly(SUNDAY, 7 * 24 + 2))
+    assert md["week_ranges"][0]["inside"] is True
+    assert longrange.week_track(md)["inside"] == 1
+
+
+def test_a_gap_past_the_week_voids_it():
+    md = _logged()
+    history = _hourly(SUNDAY, 24) + _hourly(SUNDAY + _dt.timedelta(days=8), 3)
+    assert longrange.resolve_weeks(md, history)
+    assert md["week_ranges"][0].get("void") is True
+    assert longrange.week_track(md) is None
+
+
+def test_a_naive_or_broken_stamp_is_voided_not_raised():
+    for ts in ("2026-12-06T20:00:00", "not a date"):
+        md = _logged(ts=ts)
+        assert longrange.resolve_weeks(md, _hourly(SUNDAY, 200))
+        assert md["week_ranges"][0]["void"] is True
+
+
+def test_the_1w_line_carries_the_live_tally():
+    block = longrange.format_block(_cal(), HISTORY_USD, "en", now=NOW,
+                                   week_record={"n": 4, "inside": 3, "rate": 75})
+    week_line = next(l for l in block.splitlines() if "1 week:" in l)
+    assert week_line.endswith("held 80% in tests · live 3/4")
+    assert "live" not in next(l for l in block.splitlines() if "1 month:" in l)
+
+
+def test_the_sunday_block():
+    band = {"key": "1w", "basis": "usd", "price": 3800.0, "low": 3615.0, "high": 4012.0,
+            "down_pct": 4.9, "up_pct": 5.6, "held": 80.2,
+            "bar": {"low": 56306.0, "high": 61955.0, "down_pct": 4.3, "up_pct": 5.3,
+                    "held": 80.7}}
+    text = longrange.week_block(band, {"n": 4, "inside": 3, "rate": 75}, "en")
+    assert "Next week's likely range" in text and "$3,615 – $4,012 (−4.9% / +5.6%)" in text
+    assert "🏪 Bar ฿56,306 – ฿61,955" in text
+    assert text.rstrip().endswith("Held 80% in tests · live 3/4")
+    assert longrange.week_block(None, None, "en") == ""
+    for lang in ("my", "th"):
+        assert "🏪" in longrange.week_block(band, None, lang)
+
+
+WEEK_HEADER = i18n.t("longrange.week_header", "my", cov=80)   # the owner's default
+
+
+def test_sunday_evening_shows_and_records_next_weeks_band(monkeypatch):
+    cal = _cal_thb(computed=(SUNDAY - _dt.timedelta(hours=17)).isoformat())
+    md = {"long_range": cal, "ml_warned_on": "2026-12-06",
+          "ta_track": {"computed": SUNDAY.isoformat()}}
+
+    sent, files = _evening_run(monkeypatch, _evening_store(SUNDAY, md), SUNDAY)
+
+    evening = next(m for m in sent if WEEK_HEADER in m)
+    assert "🏪" in evening
+    log = files[storage.MODEL_DATA_FILE]["week_ranges"]
+    assert len(log) == 1 and log[0]["ts"].startswith("2026-12-06T20:00")
+    assert log[0]["basis"] == "usd" and log[0]["price_at"] == 2400.0
+    assert f"${log[0]['low']:,.0f}" in evening, "the band shown is the band stored"
+
+
+def test_a_weekday_evening_grades_but_draws_nothing(monkeypatch):
+    friday = SUNDAY + _dt.timedelta(days=5)
+    md = _logged(low=2300.0, high=2500.0,
+                 ts=(friday - _dt.timedelta(days=7)).isoformat())
+    md.update(long_range=_cal(computed=friday.isoformat()), ml_warned_on="2026-12-11",
+              ta_track={"computed": friday.isoformat()})
+
+    sent, files = _evening_run(monkeypatch, _evening_store(friday, md, hours=171), friday)
+
+    log = files[storage.MODEL_DATA_FILE]["week_ranges"]
+    assert len(log) == 1 and log[0]["resolved"] is True and log[0]["inside"] is True
+    assert not any(WEEK_HEADER in m for m in sent)
+
+
+# ── Owner checks: the watchdog and /status ─────────────────────
+
+def _watch(monkeypatch, model_data, bot_state=None, now=NOW):
+    sent = []
+    monkeypatch.setattr(bot_core, "TG_BOT_TOKEN", "x")
+    monkeypatch.setattr(bot_core, "TG_CHAT_ID", "OWNER")
+    monkeypatch.setattr(storage, "get_user_lang", lambda cid: "en")
+    monkeypatch.setattr(bot_core, "send_message",
+                        lambda text, chat_id="": sent.append(text))
+    state = {} if bot_state is None else bot_state
+    changed = bot_core.warn_owner_if_long_range_stale(state, model_data, now)
+    return changed, sent, state
+
+
+def test_a_fresh_calibration_raises_no_warning(monkeypatch):
+    changed, sent, _ = _watch(monkeypatch, {"long_range": _cal()})
+    assert not changed and sent == []
+
+
+def test_two_missed_nights_warn_the_owner_once_a_day(monkeypatch):
+    old = _cal(computed=(NOW - _dt.timedelta(hours=49)).isoformat())
+    changed, sent, state = _watch(monkeypatch, {"long_range": old})
+    assert changed and "Long ranges not refreshed" in sent[0]
+    assert "12-07 09:00" in sent[0] and "7 days old" in sent[0]
+
+    changed, sent, _ = _watch(monkeypatch, {"long_range": old}, state,
+                              now=NOW + _dt.timedelta(hours=5))
+    assert not changed and sent == []
+
+
+def test_a_recovered_calibration_re_arms_the_warning(monkeypatch):
+    changed, sent, state = _watch(monkeypatch, {"long_range": _cal()},
+                                  {"long_range_warned_at": NOW.isoformat()})
+    assert changed and sent == [] and "long_range_warned_at" not in state
+
+
+def test_never_calibrated_warns_only_after_a_failed_try(monkeypatch):
+    assert _watch(monkeypatch, {})[1] == []
+    changed, sent, _ = _watch(monkeypatch, {"long_range_tried": NOW.isoformat()})
+    assert changed and "Last calibration: never" in sent[0]
+
+
+def test_status_shows_the_calibration(monkeypatch):
+    from test_status import FULL, _history, NOW as STATUS_NOW
+    md = dict(FULL[storage.MODEL_DATA_FILE],
+              long_range=_cal_thb(computed="2026-10-14T03:00:30+07:00", asof="2026-10-13"))
+    files = {**FULL, storage.MODEL_DATA_FILE: md, storage.PRICE_HISTORY_FILE: _history()}
+
+    class _Clock(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return STATUS_NOW if tz is None else STATUS_NOW.astimezone(tz)
+
+    monkeypatch.setattr(storage, "_read_file", lambda f, fresh=False: files.get(
+        f, [] if f in (storage.PRICE_HISTORY_FILE, storage.BUY_LOG_FILE) else {}))
+    monkeypatch.setattr(storage, "datetime", _Clock)
+    monkeypatch.setattr(bot_core, "datetime", _Clock)
+    sent = []
+    monkeypatch.setattr(bot_core, "send_message", lambda text, chat_id="", **k: sent.append(text))
+
+    bot_core.cmd_status("OWNER", "en")
+    assert "📐 Ranges calibrated 10-14 03:00 (daily data to 2026-10-13) · baht ✓" in sent[-1]
+    assert "⚠️" not in sent[-1].split("Ranges calibrated")[1].splitlines()[0]
+
+    files[storage.MODEL_DATA_FILE] = dict(md, long_range=None)
+    storage.reset_cache()
+    bot_core.cmd_status("OWNER", "en")
+    assert "📐 Ranges: not calibrated yet" in sent[-1]
+
+
+def test_the_monitor_skips_the_check_on_a_stand_in_copy(monkeypatch):
+    """A run that could not read the Gist sees an empty model file; that must
+    not count as "calibration fine" and re-arm a real warning."""
+    import gold_monitor
+    calls = []
+    monkeypatch.setattr(bot_core, "warn_owner_if_long_range_stale",
+                        lambda *a: calls.append(a) or False)
+    monkeypatch.setattr(storage, "is_stand_in", lambda f: f == storage.MODEL_DATA_FILE)
+    monkeypatch.setattr(predictor, "ml_available", lambda: False)
+    _training_run(monkeypatch, _store_with_history())
+    assert calls == []
+
+    monkeypatch.setattr(storage, "is_stand_in", lambda f: False)
+    _training_run(monkeypatch, _store_with_history())
+    assert len(calls) == 1

@@ -714,6 +714,7 @@ def main():
         # Prediction outlook + accuracy tracking (record tonight's prediction,
         # score matured ones so the bot reports its real hit-rate over time)
         range_now, range_record = None, None
+        week_now, week_record = None, None
         if len(history) >= 15:
             model_data = storage.load_model_data()
             changed = predictor.resolve_predictions(model_data, history)
@@ -731,6 +732,15 @@ def main():
             range_now = rangecast.forecast(history, now=now, trend=rangecast.BOT_TREND)
             if rangecast.record(model_data, range_now, now.isoformat()):
                 changed = True
+            # The weekly band (longrange.py): graded every evening, drawn on
+            # Sundays for the recap and stored, so the band the subscribers
+            # read is the one that gets scored a week later.
+            changed = longrange.resolve_weeks(model_data, history) or changed
+            if now.weekday() == 6:
+                week_now = longrange.week_band(model_data.get("long_range"), history, now)
+                if longrange.record_week(model_data, week_now, now.isoformat()):
+                    changed = True
+            week_record = longrange.week_track(model_data)
             if changed:
                 # Flushed together with the day state at the end of the run.
                 pending_model_data = model_data
@@ -780,6 +790,7 @@ def main():
             # Weekly recap — Sundays only
             if now.weekday() == 6:
                 extras += build_weekly_block(history, lang)
+                extras += longrange.week_block(week_now, week_record, lang)
             block = signals.format_macro_block(macro_data, lang)
             if block:
                 extras += f"\n━━━━━━━━━━━━━━━\n{block}"
@@ -859,6 +870,7 @@ def main():
                 cal = None
             if cal:
                 model_data["long_range"] = cal
+                model_data.pop("long_range_tried", None)
             else:
                 model_data["long_range_tried"] = now.isoformat()
             dirty = True
@@ -915,13 +927,19 @@ def main():
         print(f"[monitor] notices failed: {e}")
 
     # ── Input watchdogs (owner only) ────────────────────────────
-    # A price source answering with a frozen quote, and an event calendar about
-    # to run out, both fail without an error. Same contract as the webhook
+    # A price source answering with a frozen quote, an event calendar about
+    # to run out, and a nightly range calibration that stopped landing all
+    # fail without an error. Same contract as the webhook
     # check below: throttled through _bot_state, never raising.
     try:
         feed = bot_core.warn_owner_if_feed_stuck(_bot_state, history, usd_oz, now)
         calendar = bot_core.warn_owner_if_calendar_stale(_bot_state, now)
-        if feed or calendar:
+        # Not on a copy read while the Gist was down: an empty stand-in
+        # would read as "fine" and quietly re-arm a real warning.
+        model_now = storage.load_model_data()
+        ranges = (not storage.is_stand_in(storage.MODEL_DATA_FILE)
+                  and bot_core.warn_owner_if_long_range_stale(_bot_state, model_now, now))
+        if feed or calendar or ranges:
             storage.save_bot_state(_bot_state)
     except Exception as e:
         print(f"[monitor] input checks failed: {e}")

@@ -13,10 +13,10 @@ import storage
 
 @pytest.fixture(autouse=True)
 def _offline_long_range(monkeypatch):
-    """Any monitor run after 03:00 calibrates the 1/3/6-month ranges, which
-    fetches 26 years of daily closes from Yahoo. Offline by default;
+    """Any monitor run after 03:00 calibrates the 1-week to 6-month ranges,
+    which fetches 26 years of daily gold and USD/THB closes from Yahoo. Offline by default;
     tests/test_long_range.py calls the real fetch with requests mocked."""
-    monkeypatch.setattr(longrange, "fetch_daily_closes", lambda: [])
+    monkeypatch.setattr(longrange, "fetch_daily_closes", lambda *a, **k: [])
 
 
 @pytest.fixture(autouse=True)

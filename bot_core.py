@@ -335,6 +335,10 @@ def warn_owner_if_webhook_broken(bot_state: dict) -> bool:
 
 FEED_STUCK_WARN_INTERVAL_H = 12
 CALENDAR_WARN_INTERVAL_H = 7 * 24
+# The 1-week to 6-month ranges are recalibrated nightly; two missed nights
+# is a broken fetch, not a slow one. /predict drops them at MAX_AGE_DAYS.
+LONG_RANGE_WARN_AFTER_H = 48
+LONG_RANGE_WARN_INTERVAL_H = 24
 
 
 def _warned_within(stamp, now: datetime, hours: float) -> bool:
@@ -402,6 +406,37 @@ def warn_owner_if_calendar_stale(bot_state: dict, now: datetime) -> bool:
         return True
     except Exception as e:
         print(f"[bot] calendar check failed: {e}")
+        return False
+
+
+def warn_owner_if_long_range_stale(bot_state: dict, model_data: dict, now: datetime) -> bool:
+    """Tell the owner, once a day, when the long-range calibration is stale.
+
+    Without this the ranges would just vanish from /predict a week after the
+    Yahoo fetch broke. "Never calibrated" counts only once a fetch has been
+    tried and failed, so a fresh install is not warned before its first night.
+    """
+    if not (TG_BOT_TOKEN and TG_CHAT_ID):
+        return False
+    try:
+        cal = model_data.get("long_range")
+        age = longrange.age_hours(cal, now)
+        stale = (age >= LONG_RANGE_WARN_AFTER_H if age is not None
+                 else bool(model_data.get("long_range_tried")))
+        if not stale:
+            return bool(bot_state.pop("long_range_warned_at", None))
+        if _warned_within(bot_state.get("long_range_warned_at"), now,
+                          LONG_RANGE_WARN_INTERVAL_H):
+            return False
+        lang = storage.get_user_lang(TG_CHAT_ID)
+        when = (_stamp((cal or {}).get("computed")) if age is not None
+                else None) or i18n.t("status.never", lang)
+        send_message(i18n.t("monitor.long_range_stale", lang, when=when,
+                            days=longrange.MAX_AGE_DAYS), TG_CHAT_ID)
+        bot_state["long_range_warned_at"] = now.isoformat()
+        return True
+    except Exception as e:
+        print(f"[bot] long-range check failed: {e}")
         return False
 
 
@@ -497,6 +532,7 @@ def cmd_predict(chat_id: str, lang: str):
     # Score any matured predictions first so the hit-rate shown is current.
     resolved = predictor.resolve_predictions(model_data, history)
     resolved = rangecast.resolve(model_data, history) or resolved
+    resolved = longrange.resolve_weeks(model_data, history) or resolved
     if resolved:
         storage.save_model_data(model_data)
     prediction = predictor.predict(history, model_data, lang)
@@ -505,7 +541,8 @@ def cmd_predict(chat_id: str, lang: str):
         rangecast.forecast(history, trend=rangecast.BOT_TREND), rangecast.track(model_data), lang)
     # 1/3/6 months, from the nightly calibration on daily closes.
     prediction["long_range_text"] = longrange.format_block(
-        model_data.get("long_range"), history, lang)
+        model_data.get("long_range"), history, lang,
+        week_record=longrange.week_track(model_data))
     # Headlines to read beside the ranges. They are never an input to them.
     prediction["news_text"] = news.format_block(news.fetch_headlines(), lang)
     is_owner = bool(TG_CHAT_ID) and str(chat_id) == str(TG_CHAT_ID)
@@ -1259,10 +1296,21 @@ def cmd_status(chat_id: str, lang: str):
     lines.append(i18n.t("status.calendar", lang, runway=runway or "—",
                         flag=" ⚠️" if cal.get("stale") else ""))
 
+    ranges = model_data.get("long_range")
+    age = longrange.age_hours(ranges, now)
+    if age is None:
+        lines.append(i18n.t("status.long_range_none", lang))
+    else:
+        lines.append(i18n.t(
+            "status.long_range", lang, when=_stamp(ranges.get("computed")),
+            asof=ranges.get("asof", "?"), thb="✓" if ranges.get("thb") else "✗",
+            flag=" ⚠️" if age >= LONG_RANGE_WARN_AFTER_H else ""))
+
     bot_state = storage.load_bot_state()
     warned = [(name, _stamp(src.get(key))) for name, src, key in (
         ("run gap", day, "run_gap_warned_at"), ("feed", bot_state, "feed_stuck_warned_at"),
-        ("calendar", bot_state, "calendar_warned_at"), ("webhook", bot_state, "webhook_warned_at"))]
+        ("calendar", bot_state, "calendar_warned_at"), ("ranges", bot_state, "long_range_warned_at"),
+        ("webhook", bot_state, "webhook_warned_at"))]
     parts = [f"{name} {when}" for name, when in warned if when]
     if parts:
         lines.append(i18n.t("status.warnings", lang, parts=" · ".join(parts)))
