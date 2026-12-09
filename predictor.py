@@ -1415,6 +1415,10 @@ def format_prediction_message(prediction: dict, lang: str | None = None,
     # direction, and its own record sits next to it.
     if prediction.get("range_text"):
         lines.append(prediction["range_text"].lstrip("\n"))
+    # 1, 3 and 6 months (longrange.py): the same kind of claim, from daily
+    # closes since 2000, with its replayed hit-rate on each line.
+    if prediction.get("long_range_text"):
+        lines.append(prediction["long_range_text"].lstrip("\n"))
 
     # ML Predictions
     if show and prediction.get("predictions"):
@@ -1467,5 +1471,9 @@ def format_prediction_message(prediction: dict, lang: str | None = None,
     if show_ml and not prediction.get("ml_available"):
         lines.append(i18n.t("predict.ml_note", lang,
                             note=prediction.get("ml_note", "")))
+
+    # Recent headlines, last: reading matter, not part of any figure above.
+    if prediction.get("news_text"):
+        lines.append(prediction["news_text"])
 
     return "\n".join(lines)

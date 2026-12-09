@@ -6,8 +6,17 @@ import pytest
 
 import bot_core
 import gta
+import longrange
 import signals
 import storage
+
+
+@pytest.fixture(autouse=True)
+def _offline_long_range(monkeypatch):
+    """Any monitor run after 03:00 calibrates the 1/3/6-month ranges, which
+    fetches 26 years of daily closes from Yahoo. Offline by default;
+    tests/test_long_range.py calls the real fetch with requests mocked."""
+    monkeypatch.setattr(longrange, "fetch_daily_closes", lambda: [])
 
 
 @pytest.fixture(autouse=True)

@@ -372,6 +372,27 @@ STRINGS: dict[str, dict[str, str]] = {
         "th": "แนวโน้มทรงตัว 7 วัน",
     },
 
+    # The 1/3/6-month ranges (longrange.py), from daily closes since 2000.
+    # {held} is the share of past bands that held in the nightly replay.
+    "longrange.header": {
+        "en": "📐 <b>Longer-term likely ranges</b> (aim {cov}%)",
+        "my": "📐 <b>ရေရှည် ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား</b> (ရည်မှန်းချက် {cov}%)",
+        "th": "📐 <b>ช่วงราคาที่น่าจะเป็นระยะยาว</b> (เป้าหมาย {cov}%)",
+    },
+    "longrange.line": {
+        "en": "  {label}: {low} – {high} (−{down}% / +{up}%) · held {held}% in tests",
+        "my": "  {label}: {low} – {high} (−{down}% / +{up}%) · စမ်းသပ်မှုတွင် {held}% မှန်ခဲ့",
+        "th": "  {label}: {low} – {high} (−{down}% / +{up}%) · ทดสอบย้อนหลังอยู่ในช่วง {held}%",
+    },
+    "longrange.1m": {"en": "1 month", "my": "၁ လ", "th": "1 เดือน"},
+    "longrange.3m": {"en": "3 months", "my": "၃ လ", "th": "3 เดือน"},
+    "longrange.6m": {"en": "6 months", "my": "၆ လ", "th": "6 เดือน"},
+    "longrange.footer": {
+        "en": "   From gold's daily moves, tested since {since}. A range, not a direction.",
+        "my": "   ရွှေဈေး နေ့စဉ် လှုပ်ခဲ့ပုံကို အခြေခံပြီး {since} ကစ စမ်းသပ်ထားတာပါ။ ဈေးအပိုင်းအခြားသာ ဖြစ်ပြီး တက်/ကျ ခန့်မှန်းချက် မဟုတ်ပါ။",
+        "th": "   อิงจากการเคลื่อนไหวรายวันของราคาทอง ทดสอบตั้งแต่ปี {since} เป็นช่วงราคา ไม่ใช่ทิศทาง",
+    },
+
     # ── /chart ──────────────────────────────────────────────────
     "chart.no_data": {
         "en": "📊 Collecting data — not enough history for a chart yet",

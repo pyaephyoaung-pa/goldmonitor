@@ -27,7 +27,7 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 | Command | Description |
 |---|---|
 | `/price` | 💰 လက်ရှိ ရွှေဈေး + quick TA + ထိုင်း ရွှေကုန်သည်အသင်း ကြေညာဈေး |
-| `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate + 📏 နောက် 24 နာရီ ဈေးအပိုင်းအခြား |
+| `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate + 📏 နောက် 24 နာရီ ဈေးအပိုင်းအခြား + 📐 ၁/၃/၆ လ ဈေးအပိုင်းအခြား + 📰 သတင်းခေါင်းစဉ် |
 | `/chart [N]` | 📊 N-day ဈေး chart ပုံ (default 7, max 30) |
 | `/alert above\|below <USD/oz>` | 🎯 Spot အဆင့်ရောက်ရင် one-shot alert (max 5) |
 | `/alerts` | 📋 သင့် price alerts စာရင်း |
@@ -323,6 +323,21 @@ missed below, 9.8% above) and beat the centred band at p = 0.002, while the
 centred band held 82.2% overall but in uptrends broke out above 14.9% of the
 time. On a random walk the trend band correctly loses.
 
+**📐 1, 3 and 6-month ranges (everyone, `/predict`):** the same kind of band
+for longer horizons, from gold's daily closes since 2000 (Yahoo `GC=F`).
+`longrange.py` fetches them once a night (first run after 03:00, retried hourly
+if Yahoo fails) and stores the calibration in `model_data.json`. sigma is the sd
+of the last two years of daily returns, and the band's sides are quantiles of
+past 21/63/126-day moves in sigma units. A plain 80% band held only about 72% of
+the time at 3 months and 66% at 6, because gold trends for months at a time, so
+3 months uses 85% quantiles and 6 months 90%. Both were picked on 2004–2014 and
+then held 79.9% and 83.5% on 2015–2026. Each night the whole history is replayed
+walk-forward and the share that held is shown on each line ("held 80% in
+tests"). The 6-month band is wide (about −17% / +48% at 25% yearly volatility)
+and rests on about 43 independent windows. It is hidden once the calibration is
+a week old. Three recent headlines follow, as reading matter only: they are not
+an input to any band.
+
 **Monthly accuracy report:** on the 1st of each month (07:00 Bangkok),
 **Actions → Monthly Report** runs `monthly_report.py` for the month just ended
 and puts a one-page summary in the run's summary and its `monthly-report`
@@ -512,6 +527,7 @@ goldmonitor/
 ├── i18n.py                  # Translation catalogue (en / my / th) + t()
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
 ├── rangecast.py             # 24h expected-range forecast + its live record
+├── longrange.py             # 1/3/6-month ranges from daily closes (/predict)
 ├── backtest.py              # Offline walk-forward bench for the predictor
 ├── monthly_report.py        # Month-end accuracy summary (live record + bench)
 ├── storage.py               # GitHub Gist persistent storage

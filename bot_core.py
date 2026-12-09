@@ -28,6 +28,7 @@ import requests
 import events
 import gta
 import i18n
+import longrange
 import news
 import storage
 import predictor
@@ -502,6 +503,11 @@ def cmd_predict(chat_id: str, lang: str):
     prediction["hit_rates"] = predictor.prediction_hit_rates(model_data)
     prediction["range_text"] = rangecast.format_block(
         rangecast.forecast(history, trend=rangecast.BOT_TREND), rangecast.track(model_data), lang)
+    # 1/3/6 months, from the nightly calibration on daily closes.
+    prediction["long_range_text"] = longrange.format_block(
+        model_data.get("long_range"), history, lang)
+    # Headlines to read beside the ranges. They are never an input to them.
+    prediction["news_text"] = news.format_block(news.fetch_headlines(), lang)
     is_owner = bool(TG_CHAT_ID) and str(chat_id) == str(TG_CHAT_ID)
     msg = predictor.format_prediction_message(prediction, lang, show_ml=is_owner)
     send_message(msg, chat_id)
