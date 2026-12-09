@@ -1,10 +1,11 @@
 """
-Longer-horizon ranges for Gold Monitor: 1, 3 and 6 months.
+Longer-horizon ranges for Gold Monitor: 1 week, 1, 3 and 6 months.
 
 rangecast.py answers "how far might gold move in the next 24 hours". This
-module answers the same question for 1, 3 and 6 months. The Gist holds only
-about 30 days of 5-minute prices, far too little for that, so it works from
-gold's daily closes since 2000 (Yahoo GC=F), fetched once a night.
+module answers the same question for a week and for 1, 3 and 6 months. The
+Gist holds only about 30 days of 5-minute prices, far too little for that,
+so it works from gold's daily closes since 2000 (Yahoo GC=F), fetched once
+a night.
 
 Like rangecast it is a WIDTH, not a direction: "in 8 of 10 past cases the
 price ended up inside this band". It never says which side gold will take,
@@ -12,10 +13,14 @@ and it feeds no signal, alert or model.
 
 How a band is built (stdlib only):
 
-  1. sigma: the standard deviation of the last VOL_DAYS daily log returns.
-     Two years, not the short EWMA rangecast uses: over months, volatility
-     drifts back toward its average, and a short window over-reacts to a
-     calm or a wild fortnight.
+  1. sigma: for the months, the standard deviation of the last VOL_DAYS
+     daily log returns. Two years, not a short EWMA: over months,
+     volatility drifts back toward its average, and a short window
+     over-reacts to a calm or a wild fortnight. A week is the other way
+     round: it is mostly made of the volatility of the moment, so it uses
+     an EWMA (lambda EWMA_LAMBDA) of daily returns. With the two-year sd a
+     weekly band held 82.8% on 2004-2014 and 78.0% on 2015-2026; with the
+     EWMA it held 80.8% and 79.6%.
   2. z: every past h-day move, divided by the sigma known on its first day
      times sqrt(h). The band's two sides are quantiles of these, so gold's
      fat tails and its long upward drift are measured, not assumed.
@@ -30,7 +35,8 @@ months and 66% at 6. Over months gold trends for long stretches, so the past
 spread of moves understates the next one. Wider quantiles were picked on
 2004-2014 only and then checked on 2015-2026, which they had not seen:
 
-    1 month   80% quantiles -> held 78.6% (2015-2026)
+    1 week    80% quantiles -> held 79.6% (2015-2026, EWMA sigma)
+    1 month   80% quantiles -> held 78.6%
     3 months  85% quantiles -> held 79.9%
     6 months  90% quantiles -> held 83.5% (about 23 independent windows)
 
@@ -62,15 +68,18 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; GoldMonitor/1.0)"}
 
 TARGET = 0.80                    # the share each band aims to hold
 VOL_DAYS = 504                   # two years of daily returns
+EWMA_LAMBDA = 0.94               # the weekly band's sigma (RiskMetrics)
 MIN_CLOSES = VOL_DAYS + 200      # below this there is nothing honest to say
 MIN_PAST = 300                   # past outcomes before a replayed band counts
 
-# (key, trading days, two-sided quantile level). See the module docstring
-# for why the longer horizons need wider quantiles to hold TARGET.
+# (key, trading days, two-sided quantile level, sigma). See the module
+# docstring for why the longer horizons need wider quantiles to hold TARGET
+# and why the week uses the EWMA sigma.
 HORIZONS = (
-    ("1m", 21, 0.80),
-    ("3m", 63, 0.85),
-    ("6m", 126, 0.90),
+    ("1w", 5, 0.80, "ewma"),
+    ("1m", 21, 0.80, "sd"),
+    ("3m", 63, 0.85, "sd"),
+    ("6m", 126, 0.90, "sd"),
 )
 
 # Older than this and the band is not shown: sigma moves slowly, but a week
@@ -113,6 +122,23 @@ def rolling_sigmas(prices: list, n: int = VOL_DAYS) -> list:
         if i >= n:
             mean = s / n
             out[i] = math.sqrt(max(s2 / n - mean * mean, 0.0) * n / (n - 1))
+    return out
+
+
+def ewma_sigmas(prices: list, lam: float = EWMA_LAMBDA,
+                 start: int = VOL_DAYS) -> list:
+    """EWMA of squared daily log returns up to each day, as a sd, or None.
+
+    Run from the first return, reported from `start` on, so the weekly
+    replay begins where the monthly ones do.
+    """
+    out = [None] * len(prices)
+    var = None
+    for i in range(1, len(prices)):
+        x = math.log(prices[i] / prices[i - 1])
+        var = x * x if var is None else lam * var + (1 - lam) * x * x
+        if i >= start:
+            out[i] = math.sqrt(var)
     return out
 
 
@@ -167,15 +193,17 @@ def calibrate(rows: list, now: datetime | None = None) -> dict | None:
         return None
     stamps = [t for t, _ in rows]
     prices = [c for _, c in rows]
-    sigmas = rolling_sigmas(prices)
-    if not sigmas[-1]:
+    sigmas = {"sd": rolling_sigmas(prices), "ewma": ewma_sigmas(prices)}
+    if not sigmas["sd"][-1]:
         return None
     horizons = {}
-    for key, days, level in HORIZONS:
-        h = _horizon(prices, sigmas, days, level)
+    for key, days, level, kind in HORIZONS:
+        h = _horizon(prices, sigmas[kind], days, level)
         if h:
             first = h.pop("first")
             h["since"] = datetime.fromtimestamp(stamps[first], timezone.utc).year
+            # Each horizon carries the sigma it was calibrated with.
+            h["sigma"] = round(sigmas[kind][-1], 6)
             horizons[key] = h
     if not horizons:
         return None
@@ -184,7 +212,6 @@ def calibrate(rows: list, now: datetime | None = None) -> dict | None:
         "computed": (now or datetime.now(timezone.utc)).isoformat(),
         "asof": datetime.fromtimestamp(stamps[-1], timezone.utc).date().isoformat(),
         "closes": len(prices),
-        "sigma": round(sigmas[-1], 6),
         "horizons": horizons,
     }
 
@@ -217,12 +244,11 @@ def computed_today(cal, today: str) -> bool:
 def bands(cal: dict, price: float) -> list:
     """[{key, low, high, down_pct, up_pct, held, windows, since}], shortest first."""
     out = []
-    sigma = cal["sigma"]
-    for key, _, _ in HORIZONS:
+    for key, *_ in HORIZONS:
         h = cal["horizons"].get(key)
         if not h:
             continue
-        scale = sigma * math.sqrt(h["days"])
+        scale = h["sigma"] * math.sqrt(h["days"])
         lo, hi = math.exp(h["lo_z"] * scale), math.exp(h["hi_z"] * scale)
         out.append({
             "key": key,
@@ -270,8 +296,9 @@ if __name__ == "__main__":
     cal = refresh()
     if not cal:
         raise SystemExit("no calibration (fetch failed or too little data)")
-    print(f"{cal['closes']} closes to {cal['asof']}, sigma {cal['sigma'] * 100:.2f}%/day")
+    print(f"{cal['closes']} closes to {cal['asof']}")
     for key, h in cal["horizons"].items():
-        print(f"  {key}: z {h['lo_z']:+.2f} .. {h['hi_z']:+.2f}  held {h['held']}% "
+        print(f"  {key}: sigma {h['sigma'] * 100:.2f}%/day, "
+              f"z {h['lo_z']:+.2f} .. {h['hi_z']:+.2f}  held {h['held']}% "
               f"of {h['tested']} origins (~{h['windows']} windows, since {h['since']})")
     print(format_block(cal, [{"thb_gram": 4000.0, "usd_oz": 3780.0}], "en"))

@@ -1,4 +1,4 @@
-"""The 1/3/6-month ranges in /predict (longrange.py).
+"""The 1-week and 1/3/6-month ranges in /predict (longrange.py).
 
 They are volatility bands from gold's daily closes since 2000, recalibrated
 each night, with the share of past bands that held shown on every line.
@@ -42,13 +42,14 @@ def _cal(**over):
         "computed": NOW.isoformat(),
         "asof": "2026-12-09",
         "closes": 6595,
-        "sigma": 0.01,
         "horizons": {
-            "1m": {"days": 21, "level": 0.8, "lo_z": -1.0, "hi_z": 1.5,
+            "1w": {"days": 5, "level": 0.8, "lo_z": -1.2, "hi_z": 1.4, "sigma": 0.012,
+                   "held": 80.2, "tested": 5782, "windows": 1156, "since": 2003},
+            "1m": {"days": 21, "level": 0.8, "lo_z": -1.0, "hi_z": 1.5, "sigma": 0.01,
                    "held": 80.1, "tested": 5750, "windows": 273, "since": 2003},
-            "3m": {"days": 63, "level": 0.85, "lo_z": -1.0, "hi_z": 1.8,
+            "3m": {"days": 63, "level": 0.85, "lo_z": -1.0, "hi_z": 1.8, "sigma": 0.01,
                    "held": 80.5, "tested": 5666, "windows": 89, "since": 2004},
-            "6m": {"days": 126, "level": 0.9, "lo_z": -1.1, "hi_z": 2.2,
+            "6m": {"days": 126, "level": 0.9, "lo_z": -1.1, "hi_z": 2.2, "sigma": 0.01,
                    "held": 82.6, "tested": 5540, "windows": 43, "since": 2004},
         },
     }
@@ -67,16 +68,28 @@ def test_rolling_sigma_is_the_sample_sd_of_the_window_before_each_day():
     assert math.isclose(sig[25], statistics.stdev(rets[15:25]), rel_tol=1e-9)
 
 
-def test_a_band_is_the_quantiles_scaled_by_sigma_and_the_horizon():
+def test_ewma_sigma_follows_the_recursion_and_starts_late():
+    prices = [100.0, 101.0, 99.0, 100.5, 102.0]
+    sig = longrange.ewma_sigmas(prices, lam=0.9, start=3)
+    r = [math.log(b / a) for a, b in zip(prices, prices[1:])]
+    var = r[0] ** 2
+    for x in r[1:3]:
+        var = 0.9 * var + 0.1 * x * x
+    assert sig[:3] == [None, None, None]
+    assert math.isclose(sig[3], math.sqrt(var), rel_tol=1e-12)
+
+
+def test_a_band_is_the_quantiles_scaled_by_its_own_sigma_and_horizon():
     rows = longrange.bands(_cal(), 4000.0)
-    one = rows[0]
+    assert [b["key"] for b in rows] == ["1w", "1m", "3m", "6m"]
+    week, month = rows[0], rows[1]
     scale = 0.01 * math.sqrt(21)
-    assert one["key"] == "1m"
-    assert one["low"] == round(4000 * math.exp(-1.0 * scale), 2)
-    assert one["high"] == round(4000 * math.exp(1.5 * scale), 2)
-    assert one["down_pct"] == round((1 - math.exp(-scale)) * 100, 1)
-    assert [b["key"] for b in rows] == ["1m", "3m", "6m"]
-    assert rows[0]["high"] < rows[1]["high"] < rows[2]["high"], "longer is wider"
+    assert month["low"] == round(4000 * math.exp(-1.0 * scale), 2)
+    assert month["high"] == round(4000 * math.exp(1.5 * scale), 2)
+    assert month["down_pct"] == round((1 - math.exp(-scale)) * 100, 1)
+    # The week uses its own (EWMA) sigma, not the months' two-year one.
+    assert week["high"] == round(4000 * math.exp(1.4 * 0.012 * math.sqrt(5)), 2)
+    assert all(a["high"] < b["high"] for a, b in zip(rows, rows[1:])), "longer is wider"
 
 
 def test_too_little_history_gives_no_calibration():
@@ -86,7 +99,9 @@ def test_too_little_history_gives_no_calibration():
 
 def test_a_calibrated_band_holds_close_to_its_target_on_a_random_walk():
     cal = longrange.calibrate(_walk(2600, seed=7), now=NOW)
-    assert set(cal["horizons"]) == {"1m", "3m", "6m"}
+    assert set(cal["horizons"]) == {"1w", "1m", "3m", "6m"}
+    assert cal["horizons"]["1w"]["sigma"] > 0
+    assert 70 <= cal["horizons"]["1w"]["held"] <= 90
     one = cal["horizons"]["1m"]
     assert one["lo_z"] < 0 < one["hi_z"]
     # A random walk has no trends, so the plain 80% quantiles should hold
@@ -163,10 +178,10 @@ def test_a_failed_fetch_is_an_empty_list(monkeypatch):
 HISTORY_USD = [{"thb_gram": 4000.0, "usd_oz": 3780.0}]
 
 
-def test_the_block_shows_three_horizons_in_dollars_with_their_record():
+def test_the_block_shows_four_horizons_in_dollars_with_their_record():
     block = longrange.format_block(_cal(), HISTORY_USD, "en", now=NOW)
     assert "Longer-term likely ranges" in block and "aim 80%" in block
-    for label in ("1 month:", "3 months:", "6 months:"):
+    for label in ("1 week:", "1 month:", "3 months:", "6 months:"):
         assert label in block
     assert "$" in block and "฿" not in block
     assert "held 80% in tests" in block and "held 83% in tests" in block
@@ -181,7 +196,7 @@ def test_without_spot_the_block_is_in_baht():
 def test_every_language_renders():
     for lang in ("en", "my", "th"):
         block = longrange.format_block(_cal(), HISTORY_USD, lang, now=NOW)
-        assert block.count("\n") == 5, (lang, block)
+        assert block.count("\n") == 6, (lang, block)
 
 
 def test_a_stale_or_foreign_calibration_is_not_shown():
@@ -223,7 +238,7 @@ def test_cmd_predict_reads_the_stored_calibration_and_headlines(monkeypatch):
     bot_core.cmd_predict("SOMEONE", "en")
 
     msg = sent["msg"]
-    assert "6 months:" in msg and "held 83% in tests" in msg
+    assert "1 week:" in msg and "6 months:" in msg and "held 83% in tests" in msg
     assert "Gold holds near record" in msg
 
 
@@ -238,7 +253,7 @@ def test_the_nightly_run_stores_a_calibration(monkeypatch):
     cal = files[storage.MODEL_DATA_FILE]["long_range"]
     assert cal["version"] == longrange.VERSION
     assert cal["computed"].startswith("2026-06-18")
-    assert set(cal["horizons"]) == {"1m", "3m", "6m"}
+    assert set(cal["horizons"]) == {"1w", "1m", "3m", "6m"}
 
 
 def test_it_is_calibrated_once_a_day(monkeypatch):
