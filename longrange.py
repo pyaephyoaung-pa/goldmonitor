@@ -45,6 +45,21 @@ history walk-forward, each band built only from moves that had finished by
 its own start, and shows the share that held next to each band. A 6-month
 band takes six months to grade once, so that replay is the only record it
 can have for a long time.
+
+The week is the exception: it matures in seven days, so it also keeps a LIVE
+record. Each Sunday evening the band the recap shows is stored, graded a week
+later against spot, and the tally sits next to it ("live 3/4 so far").
+
+Baht bar prices (the 🏪 lines)
+
+Gold in baht is gold in dollars times USD/THB, and the two partly cancel:
+when the dollar weakens gold tends to rise and the baht to strengthen. A
+dollar band applied to the baht price therefore held 84-87% of the time
+instead of 80%, too wide. So the baht bands are calibrated on their own
+series (GC=F x THB=X, from Dec 2003), with the same sigma kinds and
+quantile levels, nothing re-tuned; on 2015-2026 they held 78-80%. They are
+applied to the 96.5% bar price per baht-weight computed from spot
+(gold_format.gold_breakdown), before any shop's spread.
 """
 
 from __future__ import annotations
@@ -57,11 +72,15 @@ import requests
 
 import i18n
 import predictor
+from gold_format import fmt, gold_breakdown
 
 VERSION = 1
 
 SYMBOL = "GC=F"
-YAHOO_URL = f"https://query1.finance.yahoo.com/v8/finance/chart/{SYMBOL}"
+FX_SYMBOL = "THB=X"              # baht per dollar
+YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+# Yahoo's THB=X has the odd misprinted day; nothing real sits outside this.
+FX_SANE = (20.0, 60.0)
 START_TS = 946684800             # 2000-01-01; Yahoo's GC=F starts in Aug 2000
 REQUEST_TIMEOUT = 20
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; GoldMonitor/1.0)"}
@@ -86,12 +105,17 @@ HORIZONS = (
 # without a refresh means the nightly fetch is broken.
 MAX_AGE_DAYS = 7
 
+# The weekly live record: one band a Sunday, graded seven days on.
+WEEK_KEY = "1w"
+WEEK_HOURS = 7 * 24
+WEEK_LOG_CAP = 104               # two years of Sundays
 
-def fetch_daily_closes() -> list:
+
+def fetch_daily_closes(symbol: str = SYMBOL) -> list:
     """[(unix_ts, close), ...] oldest first, or [] on any failure."""
     try:
         r = requests.get(
-            YAHOO_URL,
+            YAHOO_URL.format(symbol=symbol),
             params={"interval": "1d", "period1": START_TS,
                     "period2": int(datetime.now(timezone.utc).timestamp())},
             headers=_HEADERS, timeout=REQUEST_TIMEOUT)
@@ -100,10 +124,20 @@ def fetch_daily_closes() -> list:
         stamps = result["timestamp"]
         closes = result["indicators"]["quote"][0]["close"]
     except Exception as e:  # noqa: BLE001
-        print(f"[longrange] daily fetch failed: {e}")
+        print(f"[longrange] daily fetch failed for {symbol}: {e}")
         return []
     return [(int(t), float(c)) for t, c in zip(stamps, closes)
             if c is not None and c > 0]
+
+
+def _utc_day(ts: int) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
+
+
+def baht_rows(gold: list, fx: list) -> list:
+    """Gold in baht, [(unix_ts, gold * usdthb)], on the days both closed."""
+    rate = {_utc_day(t): c for t, c in fx if FX_SANE[0] < c < FX_SANE[1]}
+    return [(t, c * rate[_utc_day(t)]) for t, c in gold if _utc_day(t) in rate]
 
 
 def rolling_sigmas(prices: list, n: int = VOL_DAYS) -> list:
@@ -217,22 +251,40 @@ def calibrate(rows: list, now: datetime | None = None) -> dict | None:
 
 
 def refresh(now: datetime | None = None) -> dict | None:
-    """Fetch and calibrate. None when the fetch or the data falls short."""
-    return calibrate(fetch_daily_closes(), now)
+    """Fetch and calibrate. None when the fetch or the data falls short.
+
+    The baht calibration rides along under "thb" when USD/THB is there too;
+    without it the dollar bands still stand, just without the 🏪 lines.
+    """
+    gold = fetch_daily_closes(SYMBOL)
+    cal = calibrate(gold, now)
+    if not cal:
+        return None
+    thb = calibrate(baht_rows(gold, fetch_daily_closes(FX_SYMBOL)), now)
+    if thb:
+        cal["thb"] = {"asof": thb["asof"], "closes": thb["closes"],
+                      "horizons": thb["horizons"]}
+    return cal
+
+
+def age_hours(cal, now: datetime | None = None) -> float | None:
+    """Hours since a usable calibration was computed, or None if there is none."""
+    if not isinstance(cal, dict) or cal.get("version") != VERSION:
+        return None
+    try:
+        computed = datetime.fromisoformat(cal["computed"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if computed.tzinfo is None:
+        computed = computed.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now - computed).total_seconds() / 3600
 
 
 def is_current(cal, now: datetime | None = None) -> bool:
     """A calibration this version can use, no older than MAX_AGE_DAYS."""
-    if not isinstance(cal, dict) or cal.get("version") != VERSION:
-        return False
-    try:
-        computed = datetime.fromisoformat(cal["computed"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    if computed.tzinfo is None:
-        computed = computed.replace(tzinfo=timezone.utc)
-    now = now or datetime.now(timezone.utc)
-    return (now - computed).total_seconds() <= MAX_AGE_DAYS * 86400
+    age = age_hours(cal, now)
+    return age is not None and age <= MAX_AGE_DAYS * 24
 
 
 def computed_today(cal, today: str) -> bool:
@@ -241,11 +293,15 @@ def computed_today(cal, today: str) -> bool:
             and str(cal.get("computed") or "")[:10] == today)
 
 
-def bands(cal: dict, price: float) -> list:
-    """[{key, low, high, down_pct, up_pct, held, windows, since}], shortest first."""
+def bands(cal: dict, price: float, basis: str = "usd") -> list:
+    """[{key, low, high, down_pct, up_pct, held, windows, since}], shortest first.
+
+    basis "thb" uses the baht calibration; [] when there is none.
+    """
     out = []
+    horizons = cal.get("horizons") if basis == "usd" else (cal.get("thb") or {}).get("horizons")
     for key, *_ in HORIZONS:
-        h = cal["horizons"].get(key)
+        h = (horizons or {}).get(key)
         if not h:
             continue
         scale = h["sigma"] * math.sqrt(h["days"])
@@ -263,33 +319,178 @@ def bands(cal: dict, price: float) -> list:
     return out
 
 
+def _money(value: float, basis: str) -> str:
+    return f"${value:,.0f}" if basis == "usd" else f"฿{value:,.0f}"
+
+
+def _bar_price(point: dict) -> float:
+    """The 96.5% bar price per baht-weight implied by spot at this point."""
+    return gold_breakdown(point["thb_gram"])["baht_9650"]
+
+
+def _bar_line(bar: dict, lang: str | None) -> str:
+    return i18n.t("longrange.bar", lang, low=fmt(bar["low"]),
+                  high=fmt(bar["high"]), down=bar["down_pct"],
+                  up=bar["up_pct"], held=round(bar["held"]))
+
+
+def _live_text(record_: dict | None, lang: str | None) -> str:
+    if not record_:
+        return ""
+    return i18n.t("longrange.live", lang, inside=record_["inside"], n=record_["n"])
+
+
 def format_block(cal, history: list, lang: str | None = None,
-                 now: datetime | None = None) -> str:
-    """The long-range lines for /predict. "" if there is nothing current."""
+                 now: datetime | None = None, week_record: dict | None = None) -> str:
+    """The long-range lines for /predict. "" if there is nothing current.
+
+    week_record: the weekly live tally (week_track), shown on the 1w line.
+    """
     if not is_current(cal, now):
         return ""
     last = predictor.priced_points(history)
     if not last:
         return ""
     point = last[-1]
-    usd = point.get("usd_oz")
     # In dollars when the latest point has spot, like the 24h range.
-    price = usd or point["thb_gram"]
-    rows = bands(cal, price)
+    basis = "usd" if point.get("usd_oz") else "thb"
+    rows = bands(cal, point.get("usd_oz") or point["thb_gram"])
     if not rows:
         return ""
+    bars = {b["key"]: b for b in bands(cal, _bar_price(point), "thb")}
     lines = [i18n.t("longrange.header", lang, cov=round(TARGET * 100))]
     for b in rows:
-        if usd:
-            low, high = f"${b['low']:,.0f}", f"${b['high']:,.0f}"
-        else:
-            low, high = f"฿{b['low']:,.0f}", f"฿{b['high']:,.0f}"
-        lines.append(i18n.t("longrange.line", lang,
-                            label=i18n.t(f"longrange.{b['key']}", lang),
-                            low=low, high=high, down=b["down_pct"],
-                            up=b["up_pct"], held=round(b["held"])))
+        line = i18n.t("longrange.line", lang,
+                      label=i18n.t(f"longrange.{b['key']}", lang),
+                      low=_money(b["low"], basis), high=_money(b["high"], basis),
+                      down=b["down_pct"], up=b["up_pct"], held=round(b["held"]))
+        if b["key"] == WEEK_KEY:
+            line += _live_text(week_record, lang)
+        lines.append(line)
+        if b["key"] in bars:
+            lines.append(_bar_line(bars[b["key"]], lang))
     lines.append(i18n.t("longrange.footer", lang, since=rows[0]["since"]))
+    if bars:
+        lines.append(i18n.t("longrange.bar_note", lang))
     return "\n" + "\n".join(lines)
+
+
+# ── The weekly live record ──────────────────────────────────────
+
+def week_band(cal, history: list, now: datetime | None = None) -> dict | None:
+    """This week's band on the latest price, with its 🏪 bar band if any.
+
+    {key, low, high, down_pct, up_pct, held, ..., basis, price[, bar]}.
+    """
+    if not is_current(cal, now):
+        return None
+    last = predictor.priced_points(history)
+    if not last:
+        return None
+    point = last[-1]
+    basis = "usd" if point.get("usd_oz") else "thb"
+    price = point.get("usd_oz") or point["thb_gram"]
+    row = next((b for b in bands(cal, price) if b["key"] == WEEK_KEY), None)
+    if not row:
+        return None
+    out = dict(row, basis=basis, price=price)
+    bar = next((b for b in bands(cal, _bar_price(point), "thb")
+                if b["key"] == WEEK_KEY), None)
+    if bar:
+        out["bar"] = bar
+    return out
+
+
+def record_week(model_data: dict, band: dict | None, now_iso: str) -> bool:
+    """Store this Sunday's band to be graded a week on. True if stored."""
+    if not band:
+        return False
+    log = model_data.setdefault("week_ranges", [])
+    if any(str(e.get("ts") or "")[:10] == now_iso[:10] for e in log):
+        return False
+    log.append({"ts": now_iso, "basis": band["basis"], "price_at": band["price"],
+                "low": band["low"], "high": band["high"], "resolved": False})
+    model_data["week_ranges"] = log[-WEEK_LOG_CAP:]
+    return True
+
+
+def _timeline(history: list, basis: str) -> tuple:
+    """(times, prices) in the band's own unit: usd_oz, or thb_gram."""
+    field = "usd_oz" if basis == "usd" else "thb_gram"
+    rows = []
+    for h in predictor.priced_points(history):
+        t = predictor._entry_time(h)
+        if h.get(field) is not None and t is not None and t.tzinfo is not None:
+            rows.append((t, h[field]))
+    rows.sort(key=lambda r: r[0])
+    return [t for t, _ in rows], [v for _, v in rows]
+
+
+def resolve_weeks(model_data: dict, history: list) -> bool:
+    """Grade weekly bands a week old against the price then. True if changed.
+
+    Graded like the 24h range (predictor._outcome_price): a data gap past
+    the target voids the week rather than scoring it against a later price.
+    """
+    log = model_data.get("week_ranges") or []
+    if not log or not history:
+        return False
+    timelines, changed = {}, False
+    for r in log:
+        if r.get("resolved"):
+            continue
+        try:
+            t0 = datetime.fromisoformat(r["ts"])
+            if t0.tzinfo is None:
+                raise ValueError("naive timestamp")
+        except (KeyError, ValueError, TypeError):
+            r.update(resolved=True, void=True)
+            changed = True
+            continue
+        basis = r.get("basis", "usd")
+        if basis not in timelines:
+            timelines[basis] = _timeline(history, basis)
+        if not timelines[basis][0]:
+            continue
+        after, status = predictor._outcome_price(timelines[basis], t0, WEEK_HOURS)
+        if status == "pending":
+            continue
+        r["resolved"] = True
+        changed = True
+        if status == "void":
+            r["void"] = True
+            continue
+        r["actual"] = after
+        r["inside"] = r["low"] <= after <= r["high"]
+    return changed
+
+
+def week_track(model_data: dict) -> dict | None:
+    """{"n", "inside", "rate"} over graded weeks, or None before the first."""
+    graded = [r for r in model_data.get("week_ranges") or []
+              if r.get("resolved") and not r.get("void") and "inside" in r]
+    if not graded:
+        return None
+    inside = sum(1 for r in graded if r["inside"])
+    return {"n": len(graded), "inside": inside,
+            "rate": round(inside / len(graded) * 100)}
+
+
+def week_block(band: dict | None, record_: dict | None, lang: str | None = None) -> str:
+    """The Sunday recap's "next week" lines. "" without a band."""
+    if not band:
+        return ""
+    lines = ["", "━━━━━━━━━━━━━━━",
+             i18n.t("longrange.week_header", lang, cov=round(TARGET * 100)),
+             i18n.t("longrange.week_line", lang,
+                    low=_money(band["low"], band["basis"]),
+                    high=_money(band["high"], band["basis"]),
+                    down=band["down_pct"], up=band["up_pct"])]
+    if band.get("bar"):
+        lines.append(_bar_line(band["bar"], lang))
+    lines.append(i18n.t("longrange.tested", lang, held=round(band["held"]))
+                 + _live_text(record_, lang))
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
@@ -301,4 +502,8 @@ if __name__ == "__main__":
         print(f"  {key}: sigma {h['sigma'] * 100:.2f}%/day, "
               f"z {h['lo_z']:+.2f} .. {h['hi_z']:+.2f}  held {h['held']}% "
               f"of {h['tested']} origins (~{h['windows']} windows, since {h['since']})")
+    if cal.get("thb"):
+        for key, h in cal["thb"]["horizons"].items():
+            print(f"  baht {key}: sigma {h['sigma'] * 100:.2f}%/day, held {h['held']}% "
+                  f"(~{h['windows']} windows, since {h['since']})")
     print(format_block(cal, [{"thb_gram": 4000.0, "usd_oz": 3780.0}], "en"))

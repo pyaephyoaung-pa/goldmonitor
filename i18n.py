@@ -93,6 +93,19 @@ STRINGS: dict[str, dict[str, str]] = {
         "my": "❓ Unknown command: {cmd}\nType /help for available commands",
         "th": "❓ ไม่รู้จักคำสั่ง: {cmd}\nพิมพ์ /help เพื่อดูคำสั่งทั้งหมด",
     },
+    # Owner: the nightly calibration of the 1-week to 6-month ranges has not
+    # landed for LONG_RANGE_WARN_AFTER_H (bot_core). {when} is a stamp or "never".
+    "monitor.long_range_stale": {
+        "en": ("⚠️ <b>Long ranges not refreshed</b>\n"
+               "Last calibration: {when}. The nightly Yahoo fetch of daily gold is failing; "
+               "/predict hides the 1-week to 6-month ranges once they are {days} days old."),
+        "my": ("⚠️ <b>ရေရှည် ဈေးအပိုင်းအခြား update မဖြစ်ပါ</b>\n"
+               "နောက်ဆုံး တွက်ခဲ့ချိန်: {when}။ ညစဉ် Yahoo ကနေ ရွှေဈေး daily data ယူတာ မအောင်မြင်နေပါ။ "
+               "{days} ရက် ဟောင်းသွားရင် /predict က ၁ ပတ်–၆ လ range တွေကို မပြတော့ပါ။"),
+        "th": ("⚠️ <b>ช่วงราคาระยะยาวไม่ได้อัปเดต</b>\n"
+               "คำนวณล่าสุด: {when} การดึงข้อมูลทองรายวันจาก Yahoo ทุกคืนล้มเหลว "
+               "/predict จะซ่อนช่วงราคา 1 สัปดาห์–6 เดือนเมื่อเก่ากว่า {days} วัน"),
+    },
     "status.title": {"en": "🩺 <b>Bot status</b>", "my": "🩺 <b>Bot အခြေအနေ</b>",
                      "th": "🩺 <b>สถานะบอท</b>"},
     "status.last_run": {
@@ -140,6 +153,17 @@ STRINGS: dict[str, dict[str, str]] = {
         "my": "📅 Calendar ကျန်ရက်: {runway}{flag}",
         "th": "📅 ปฏิทินเหลือ: {runway}{flag}",
     },
+    "status.long_range": {
+        "en": "📐 Ranges calibrated {when} (daily data to {asof}) · baht {thb}{flag}",
+        "my": "📐 Range တွက်ခဲ့ချိန် {when} (daily data {asof} ထိ) · baht {thb}{flag}",
+        "th": "📐 คำนวณช่วงราคา {when} (ข้อมูลรายวันถึง {asof}) · บาท {thb}{flag}",
+    },
+    "status.long_range_none": {
+        "en": "📐 Ranges: not calibrated yet",
+        "my": "📐 Range: မတွက်ရသေးပါ",
+        "th": "📐 ช่วงราคา: ยังไม่ได้คำนวณ",
+    },
+    "status.never": {"en": "never", "my": "မရှိသေး", "th": "ยังไม่มี"},
     "status.warnings": {
         "en": "🔔 Last warnings (BKK): {parts}",
         "my": "🔔 နောက်ဆုံး သတိပေးချက်များ (BKK): {parts}",
@@ -388,6 +412,39 @@ STRINGS: dict[str, dict[str, str]] = {
     "longrange.1m": {"en": "1 month", "my": "၁ လ", "th": "1 เดือน"},
     "longrange.3m": {"en": "3 months", "my": "၃ လ", "th": "3 เดือน"},
     "longrange.6m": {"en": "6 months", "my": "၆ လ", "th": "6 เดือน"},
+    # 🏪: the same band on the 96.5% bar price per baht-weight, from the
+    # baht calibration (gold priced in baht has its own spread of moves).
+    "longrange.bar": {
+        "en": "     🏪 Bar {low} – {high} per baht-weight (−{down}% / +{up}%) · held {held}%",
+        "my": "     🏪 ဆိုင်ဈေး (၁ ဘတ်ချိန်) {low} – {high} (−{down}% / +{up}%) · {held}% မှန်ခဲ့",
+        "th": "     🏪 ทองแท่ง {low} – {high} ต่อบาท (−{down}% / +{up}%) · ทดสอบ {held}%",
+    },
+    "longrange.bar_note": {
+        "en": "   🏪 = 96.5% bar from spot, before the shop's buy/sell spread",
+        "my": "   🏪 = spot ဈေးကနေ တွက်ထားတဲ့ 96.5% ရွှေတုံးဈေး (ဆိုင်ရဲ့ အဝယ်/အရောင်း ကွာဟချက် မပါ)",
+        "th": "   🏪 = ทองแท่ง 96.5% คำนวณจาก spot ยังไม่รวมส่วนต่างรับซื้อ/ขายออกของร้าน",
+    },
+    # The weekly band's own live record: Sundays' bands graded a week on.
+    "longrange.live": {
+        "en": " · live {inside}/{n}",
+        "my": " · live မှာ {inside}/{n} ကြိမ် မှန်",
+        "th": " · ใช้จริง {inside}/{n} ครั้ง",
+    },
+    "longrange.week_header": {
+        "en": "📐 <b>Next week's likely range</b> ({cov}%)",
+        "my": "📐 <b>နောက်တစ်ပတ် ဖြစ်နိုင်ခြေရှိသော ဈေးအပိုင်းအခြား</b> ({cov}%)",
+        "th": "📐 <b>ช่วงราคาที่น่าจะเป็นสัปดาห์หน้า</b> ({cov}%)",
+    },
+    "longrange.week_line": {
+        "en": "  {low} – {high} (−{down}% / +{up}%)",
+        "my": "  {low} – {high} (−{down}% / +{up}%)",
+        "th": "  {low} – {high} (−{down}% / +{up}%)",
+    },
+    "longrange.tested": {
+        "en": "   Held {held}% in tests",
+        "my": "   စမ်းသပ်မှုတွင် {held}% မှန်ခဲ့",
+        "th": "   ทดสอบย้อนหลังอยู่ในช่วง {held}%",
+    },
     "longrange.footer": {
         "en": "   From gold's daily moves, tested since {since}. A range, not a direction.",
         "my": "   ရွှေဈေး နေ့စဉ် လှုပ်ခဲ့ပုံကို အခြေခံပြီး {since} ကစ စမ်းသပ်ထားတာပါ။ ဈေးအပိုင်းအခြားသာ ဖြစ်ပြီး တက်/ကျ ခန့်မှန်းချက် မဟုတ်ပါ။",

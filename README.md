@@ -61,7 +61,7 @@ GitHub Actions + Python — **$0 to run**.
 | `/portfolio` | 📊 Portfolio P&L |
 | `/setthreshold N` | ⚙️ Change the drop alert % |
 | `/setrisethreshold N` | 📈 Change the rise alert % |
-| `/status` | 🩺 Bot health: last run, hourly history, price feed, models, calendar |
+| `/status` | 🩺 Bot health: last run, hourly history, price feed, models, calendar, range calibration |
 | `/backup` | 🗄 Backup file: ledger, subscribers, alerts, settings, price history — restore with `python restore_backup.py FILE --apply` |
 
 Commands reply **instantly via webhook** (primary); the Actions poller is a fallback that checks every **15 minutes**. `/help` and `/start` show **inline buttons** — tap instead of typing.
@@ -74,7 +74,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 |---|---|
 | Morning 6am–2pm (once) | 🌅 Open price + trend + TA reading (1h) |
 | Evening 8–9pm | 🌙 Summary + trends + portfolio + prediction + 📏 24h range |
-| Sunday evening | 📅 Weekly recap (week change, high/low, best/worst day) |
+| Sunday evening | 📅 Weekly recap (week change, high/low, best/worst day) + 📐 next week's range and its live record |
 | ~2h before FOMC / CPI / NFP / PCE | 📅 One-time heads-up for the release |
 | Spot crosses the owner's average cost | 💼 Owner only — above or below, once per crossing |
 | A price source freezes in trading hours | 🔀 Owner only — the bot switches to the other source until it moves |
@@ -340,6 +340,27 @@ and rests on about 43 independent windows. It is hidden once the calibration is
 a week old. Three recent headlines follow, as reading matter only: they are not
 an input to any band.
 
+**🏪 Bar prices:** under each band, the same horizon on the 96.5% bar price per
+baht-weight, computed from spot (before any shop's buy/sell spread). Gold in baht
+is gold in dollars times USD/THB, and the two partly cancel, so a dollar band put
+on the baht price held 84–87% of the time instead of 80%. The baht bands are
+therefore calibrated on their own series (GC=F × THB=X, from December 2003),
+with the same sigma kinds and quantile levels, nothing re-tuned. On 2015–2026
+they held 78–80%. If the THB=X fetch fails, the dollar bands still show, without
+the 🏪 lines.
+
+**Weekly live record:** the 1-week band is the one range that can be graded
+quickly, so it keeps a live record as well as the replay. Each Sunday evening
+the recap shows next week's band (with its 🏪 line) and stores that same band.
+Seven days later it is graded against spot, the same way as the 24h range: a
+data gap past the target voids it. The tally ("live 3/4") sits on the Sunday
+block, the 1-week line in `/predict` and the monthly report.
+
+**Calibration watchdog:** if the nightly calibration has not landed for 48 hours,
+the owner gets one Telegram warning a day until it does (`/predict` drops the
+ranges at 7 days). `/status` shows when it last ran, how far its daily data
+reaches, and whether the baht side is there.
+
 **Monthly accuracy report:** on the 1st of each month (07:00 Bangkok),
 **Actions → Monthly Report** runs `monthly_report.py` for the month just ended
 and puts a one-page summary in the run's summary and its `monthly-report`
@@ -348,7 +369,8 @@ the walk-forward direction bench on two years of Yahoo gold, the shipped range
 band replayed on the month with misses split below and above, and whether the
 trend sides have drifted enough (0.15 sigma) to refit. One month holds about 22
 evenings, so its range rate moves ±17 points by chance; the 2-year row is the
-one to judge the band on. Run it by hand with a `YYYY-MM` for any other month.
+one to judge the band on. It also lists the 1-week to 6-month ranges' replay
+(dollar and baht) and the weekly live record. Run it by hand with a `YYYY-MM` for any other month.
 
 **Reliability:** price history is stored hourly (alert checks still run every 5
 minutes); if the monitor itself crashes, the owner gets a 🛑 Telegram alert instead
@@ -529,7 +551,7 @@ goldmonitor/
 ├── i18n.py                  # Translation catalogue (en / my / th) + t()
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
 ├── rangecast.py             # 24h expected-range forecast + its live record
-├── longrange.py             # 1-week and 1/3/6-month ranges from daily closes (/predict)
+├── longrange.py             # 1-week to 6-month ranges (USD + baht bar), weekly live record
 ├── backtest.py              # Offline walk-forward bench for the predictor
 ├── monthly_report.py        # Month-end accuracy summary (live record + bench)
 ├── storage.py               # GitHub Gist persistent storage

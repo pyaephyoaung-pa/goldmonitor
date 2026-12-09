@@ -167,3 +167,46 @@ def test_no_telegram_credentials_is_not_a_failure(monkeypatch, tmp_path):
     model.write_text('{"predictions": [], "ranges": []}', encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         assert mr.main(["--model-data", str(model), "--telegram"]) == 0
+
+
+# ── The 1-week to 6-month ranges ────────────────────────────────
+
+_WEEKS = {"week_ranges": [
+    {"ts": _ts(2026, 10, 25), "low": 100, "high": 110, "actual": 105, "resolved": True},
+    {"ts": _ts(2026, 11, 1), "low": 100, "high": 110, "actual": 112, "resolved": True},
+    {"ts": _ts(2026, 11, 8), "low": 100, "high": 110, "actual": 101, "resolved": True},
+    {"ts": _ts(2026, 11, 15), "low": 100, "high": 110, "resolved": True, "void": True},
+    {"ts": _ts(2026, 11, 29), "low": 100, "high": 110, "resolved": False},
+]}
+
+_LONG = {"computed": "2026-12-01T03:00:00+07:00", "asof": "2026-11-30",
+         "horizons": {"1w": {"windows": 1156, "since": 2003, "held": 80.2},
+                      "6m": {"windows": 43, "since": 2004, "held": 82.6}},
+         "thb": {"horizons": {"1w": {"held": 80.7}}}}
+
+
+def test_live_weeks_count_graded_sundays_in_the_month_or_all():
+    start, end = mr.month_bounds("2026-11")
+    month = mr.live_weeks(_WEEKS, start, end)
+    assert (month["n"], month["inside"], month["above"]) == (2, 1, 1)
+    every = mr.live_weeks(_WEEKS)
+    assert (every["n"], every["inside"]) == (3, 2)
+    assert mr.live_weeks({}) is None
+
+
+def test_the_report_lists_the_longer_ranges_and_the_weekly_record():
+    start, end = mr.month_bounds("2026-11")
+    report = mr.build(None, {**_WEEKS, "long_range": _LONG}, start, end)
+    text = mr.format_report(report)
+    assert "## Longer ranges (80% target)" in text
+    assert "| 1 week | ~1156 since 2003 | 80.2% | 80.7% | 2/3 so far, 1/2 this month |" in text
+    assert "| 6 months | ~43 since 2004 | 82.6% | – | – |" in text
+    line = next(x for x in mr.headline(report) if x.startswith("**Weekly range:**"))
+    assert "2/3 live weeks so far" in line and "1/2 this month" in line
+
+
+def test_no_calibration_no_section():
+    start, end = mr.month_bounds("2026-11")
+    report = mr.build(None, {}, start, end)
+    assert "Longer ranges" not in mr.format_report(report)
+    assert not any(x.startswith("**Weekly range:**") for x in mr.headline(report))

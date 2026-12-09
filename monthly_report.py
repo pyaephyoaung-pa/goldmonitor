@@ -19,6 +19,10 @@ Three questions, each answered two ways where it can be:
      way. And do TREND_SIDES fitted on the newest two years still match the
      ones in rangecast.py, or is it time to refit?
 
+It also lists the 1-week to 6-month ranges (longrange.py): their nightly
+replay on daily gold since 2000, and the weekly band's live record, which a
+month adds only four or five weeks to.
+
 A month holds about 22 trading evenings, so one month's range rate swings by
 about ±17 points (two standard errors) by chance alone. The report says so
 instead of raising alarms.
@@ -137,6 +141,16 @@ def _range_summary(graded: list, coverage: float = rangecast.COVERAGE) -> dict |
             "by_trend": by_trend}
 
 
+def live_weeks(model_data: dict, start: datetime | None = None,
+               end: datetime | None = None) -> dict | None:
+    """The weekly band's graded Sundays, in [start, end) or all of them."""
+    graded = [(r["low"], r["high"], r["actual"], None)
+              for r in model_data.get("week_ranges") or []
+              if (start is None or _in(r.get("ts"), start, end))
+              and r.get("resolved") and not r.get("void") and "actual" in r]
+    return _range_summary(graded)
+
+
 def live_ranges(model_data: dict, start: datetime, end: datetime) -> dict | None:
     graded = [(r["low"], r["high"], r["actual"], r.get("trend"))
               for r in model_data.get("ranges") or []
@@ -213,6 +227,10 @@ def build(history: list | None, model_data: dict | None,
     if model_data is not None:
         report["live_direction"] = live_direction(model_data, start, end)
         report["live_range"] = live_ranges(model_data, start, end)
+        report["live_week"] = live_weeks(model_data, start, end)
+        report["live_week_all"] = live_weeks(model_data)
+        if isinstance(model_data.get("long_range"), dict):
+            report["long_range"] = model_data["long_range"]
     if history:
         report["history"] = backtest.describe(history)
         report["bench_direction"] = bench_direction(history)
@@ -294,12 +312,52 @@ def headline(report: dict) -> list:
                 else "mostly below" if rng["below"] > rng["above"] else "mostly above")
         lines.append(f"**Balance:** {miss} miss{'' if miss == 1 else 'es'}, {rng['below']} below and "
                      f"{rng['above']} above ({lean}).")
+    weeks = report.get("live_week_all")
+    if weeks:
+        month = report.get("live_week")
+        lines.append(
+            f"**Weekly range:** held {weeks['inside']}/{weeks['n']} live weeks so far "
+            f"({_pct(weeks['rate'])}" + (f"; {month['inside']}/{month['n']} this month"
+                                         if month else "") + ") against an 80% target.")
     drift = report.get("sides_drift")
     if drift is not None:
         lines.append("**Trend sides:** " + (
             f"refit suggested, a side moved {drift:.2f} sigma." if drift >= SIDES_DRIFT
             else f"still match the shipped ones (largest move {drift:.2f} sigma)."))
     return lines
+
+
+LONG_LABELS = {"1w": "1 week", "1m": "1 month", "3m": "3 months", "6m": "6 months"}
+
+
+def _long_range_section(report: dict) -> list:
+    """The 1-week to 6-month ranges: nightly replay, plus the week's live record."""
+    cal = report.get("long_range")
+    if not cal:
+        return []
+    thb = (cal.get("thb") or {}).get("horizons") or {}
+    out = ["", "## Longer ranges (80% target)", "",
+           f"Replayed walk-forward on daily gold every night; this is the "
+           f"{str(cal.get('computed', '?'))[:10]} run, data to {cal.get('asof', '?')}.", "",
+           "| Horizon | Replay windows (USD) | Held (USD) | Held (baht bar) | Live |",
+           "|---|---|---|---|---|"]
+    for key, label in LONG_LABELS.items():
+        h = (cal.get("horizons") or {}).get(key)
+        if not h:
+            continue
+        b = thb.get(key)
+        live = "–"
+        if key == "1w":
+            month, every = report.get("live_week"), report.get("live_week_all")
+            if every:
+                live = (f"{every['inside']}/{every['n']} so far"
+                        + (f", {month['inside']}/{month['n']} this month" if month else ""))
+            else:
+                live = "no graded weeks yet"
+        bar = f"{b['held']}%" if b else "–"
+        out.append(f"| {label} | ~{h['windows']} since {h['since']} | {h['held']}% | "
+                   f"{bar} | {live} |")
+    return out
 
 
 def format_report(report: dict) -> str:
@@ -336,6 +394,8 @@ def format_report(report: dict) -> str:
                 "| 7-day trend | Evenings | Held | Below | Above |", "|---|---|---|---|---|"]
         for tr, s in by.items():
             out.append(f"| {tr} | {s['n']} | {s['inside']} | {s['below']} | {s['above']} |")
+
+    out += _long_range_section(report)
 
     if report.get("fitted_sides"):
         out += ["", "## Trend sides", "",
