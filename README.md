@@ -61,7 +61,7 @@ GitHub Actions + Python — **$0 to run**.
 | `/portfolio` | 📊 Portfolio P&L |
 | `/setthreshold N` | ⚙️ Change the drop alert % |
 | `/setrisethreshold N` | 📈 Change the rise alert % |
-| `/status` | 🩺 Bot health: last run, hourly history, price feed, models, calendar, range calibration |
+| `/status` | 🩺 Bot health: last run, hourly history, price feed, models, calendar, range calibration, dispatch token |
 | `/backup` | 🗄 Backup file: ledger, subscribers, alerts, settings, price history — restore with `python restore_backup.py FILE --apply` |
 
 Commands reply **instantly via webhook** (primary); the Actions poller is a fallback that checks every **15 minutes**. `/help` and `/start` show **inline buttons** — tap instead of typing.
@@ -74,7 +74,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 |---|---|
 | Morning 6am–2pm (once) | 🌅 Open price + trend + TA reading (1h) |
 | Evening 8–9pm | 🌙 Summary + trends + portfolio + prediction + 📏 24h range |
-| Sunday evening | 📅 Weekly recap (week change, high/low, best/worst day) + 📐 next week's range and its live record |
+| Sunday evening | 📅 Weekly recap (week change, high/low, best/worst day) + 📐 next week's range, its 🚨 alert lines and live record |
 | ~2h before FOMC / CPI / NFP / PCE | 📅 One-time heads-up for the release |
 | Spot crosses the owner's average cost | 💼 Owner only — above or below, once per crossing |
 | A price source freezes in trading hours | 🔀 Owner only — the bot switches to the other source until it moves |
@@ -191,8 +191,7 @@ warns the owner ("⏱ No completed check for …") when runs fall more than 90 m
    https://github.com/settings/personal-access-tokens/new (*fine-grained token*)
    - Repository access: **Only select repositories** → `goldmonitor`
    - Permissions → Repository → **Actions: Read and write** (nothing else)
-   - Expiration: up to a year — set a calendar reminder. When it expires the trigger
-     stops, and the warning above is how you will hear about it.
+   - Expiration: up to a year. Note the date for step 4.
 2. **Check the token works** — expect `HTTP 204`, and a new *workflow_dispatch* run
    under Actions:
 
@@ -213,6 +212,16 @@ curl -s -o /dev/null -w "HTTP %{http_code}\n" -X POST \
      `Accept: application/vnd.github+json`, `Content-Type: application/json`;
      body `{"ref":"main"}`
    - Working when the job's history shows `204` responses.
+4. **Tell the bot when the token expires**, so it can warn you 14 and 3 days before
+   (and daily once expired) instead of you finding out from late alerts. Set the repo
+   variable to the token's expiry date (a date, not a secret), and set it again
+   whenever you replace the token:
+
+```bash
+gh variable set DISPATCH_TOKEN_EXPIRES --body 2027-12-01
+```
+
+   `/status` shows the days left.
 
 > The token can start, re-run, cancel and delete this repo's workflow runs. It cannot
 > read secrets or change code. If it leaks, delete it on the same settings page and
@@ -355,6 +364,21 @@ the recap shows next week's band (with its 🏪 line) and stores that same band.
 Seven days later it is graded against spot, the same way as the 24h range: a
 data gap past the target voids it. The tally ("live 3/4") sits on the Sunday
 block, the 1-week line in `/predict` and the monthly report.
+
+**🚨 Weekly alert lines:** the 80% band says where the week *ends*; on the way there
+gold touched its edge in about 35% of weeks (daily highs and lows, 2003–2026), too
+often to alert on. The edges of the 95% band were touched in about 10% of weeks,
+roughly five a year, so those are the alert lines. The Sunday recap shows them; when
+spot passes one during the week, everyone gets one alert for that side ("gold got
+that far up in about 5.6% of weeks since 2003"). The rates are recomputed nightly
+from daily highs and lows. Those are futures extremes, so if anything they overstate
+how often 5-minute spot samples get there. The "sent" mark is saved before the
+alert goes out, so a failed save cannot turn into an alert every five minutes.
+
+**📐 `/alert` context:** when you set a price alert, the reply also says which range
+the target sits in ("inside the 1 month 80% range"), or that it is beyond even the
+6-month one. The ranges describe where gold ended in past cases, not whether it
+touched a price on the way, so this understates how reachable a target is.
 
 **Calibration watchdog:** if the nightly calibration has not landed for 48 hours,
 the owner gets one Telegram warning a day until it does (`/predict` drops the

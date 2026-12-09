@@ -20,7 +20,7 @@ import time
 import traceback
 import html as html_module
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytz
 import requests
@@ -339,6 +339,9 @@ CALENDAR_WARN_INTERVAL_H = 7 * 24
 # is a broken fetch, not a slow one. /predict drops them at MAX_AGE_DAYS.
 LONG_RANGE_WARN_AFTER_H = 48
 LONG_RANGE_WARN_INTERVAL_H = 24
+# The cron-job.org token: one heads-up at each of these, then daily once gone.
+TOKEN_WARN_DAYS = (14, 3)
+TOKEN_EXPIRED_WARN_INTERVAL_H = 24
 
 
 def _warned_within(stamp, now: datetime, hours: float) -> bool:
@@ -438,6 +441,62 @@ def warn_owner_if_long_range_stale(bot_state: dict, model_data: dict, now: datet
     except Exception as e:
         print(f"[bot] long-range check failed: {e}")
         return False
+
+
+def token_days_left(expires, now: datetime) -> int | None:
+    """Days from today (Bangkok) to `expires` (YYYY-MM-DD), or None if unset/bad."""
+    try:
+        day = date.fromisoformat(str(expires).strip())
+    except (TypeError, ValueError):
+        return None
+    return (day - now.astimezone(BANGKOK_TZ).date()).days
+
+
+def warn_owner_if_token_expiring(bot_state: dict, expires, now: datetime) -> bool:
+    """Warn the owner before the cron-job.org token runs out.
+
+    When it expires the five-minute runs stop and only GitHub's own schedule
+    is left, hours apart. The run-gap watchdog lives inside those runs, so it
+    can only report the gap late. The expiry date comes from the repo
+    variable DISPATCH_TOKEN_EXPIRES. It is also kept in bot_state, so /status
+    (which runs on Vercel, without that variable) can show it, and a new date
+    re-arms the warnings.
+    """
+    expires = str(expires or "").strip() or None
+    changed = False
+    if bot_state.get("dispatch_token_expires") != expires:
+        if expires:
+            bot_state["dispatch_token_expires"] = expires
+        else:
+            bot_state.pop("dispatch_token_expires", None)
+        bot_state.pop("token_warned", None)
+        changed = True
+    if not (TG_BOT_TOKEN and TG_CHAT_ID) or not expires:
+        return changed
+    try:
+        days = token_days_left(expires, now)
+        if days is None:
+            print(f"[bot] DISPATCH_TOKEN_EXPIRES is not a YYYY-MM-DD date: {expires!r}")
+            return changed
+        if days > TOKEN_WARN_DAYS[0]:
+            return changed
+        warned = bot_state.get("token_warned") or {}
+        if days <= 0:
+            if _warned_within(warned.get("at"), now, TOKEN_EXPIRED_WARN_INTERVAL_H):
+                return changed
+            stage, key = 0, "monitor.token_expired"
+        else:
+            stage = next(d for d in sorted(TOKEN_WARN_DAYS) if days <= d)
+            if warned.get("stage") is not None and warned["stage"] <= stage:
+                return changed
+            key = "monitor.token_expiring"
+        lang = storage.get_user_lang(TG_CHAT_ID)
+        send_message(i18n.t(key, lang, days=days, date=expires), TG_CHAT_ID)
+        bot_state["token_warned"] = {"stage": stage, "at": now.isoformat()}
+        return True
+    except Exception as e:
+        print(f"[bot] token check failed: {e}")
+        return changed
 
 
 # ── User-supplied numbers ───────────────────────────────────────
@@ -1076,7 +1135,18 @@ def cmd_alert(chat_id: str, args: str, lang: str):
         return
 
     key = "alert.ok_above" if parts[0] == "above" else "alert.ok_below"
-    send_message(i18n.t(key, lang, price=fmt_usd(price)), chat_id)
+    text = i18n.t(key, lang, price=fmt_usd(price))
+    # For scale: which range the target sits in. Never costs the reply.
+    if usd_oz is not None:
+        try:
+            context = longrange.alert_context(
+                storage.load_model_data().get("long_range"), usd_oz, price, parts[0], lang)
+        except Exception as e:
+            print(f"[bot] alert context failed: {e}")
+            context = ""
+        if context:
+            text += "\n" + context
+    send_message(text, chat_id)
 
 
 def cmd_alerts(chat_id: str, lang: str):
@@ -1307,9 +1377,20 @@ def cmd_status(chat_id: str, lang: str):
             flag=" ⚠️" if age >= LONG_RANGE_WARN_AFTER_H else ""))
 
     bot_state = storage.load_bot_state()
+    expires = bot_state.get("dispatch_token_expires")
+    days = token_days_left(expires, now) if expires else None
+    if days is None:
+        lines.append(i18n.t("status.token_none", lang))
+    elif days <= 0:
+        lines.append(i18n.t("status.token_expired", lang, date=expires))
+    else:
+        lines.append(i18n.t("status.token", lang, days=days, date=expires,
+                            flag=" ⚠️" if days <= TOKEN_WARN_DAYS[0] else ""))
+
     warned = [(name, _stamp(src.get(key))) for name, src, key in (
         ("run gap", day, "run_gap_warned_at"), ("feed", bot_state, "feed_stuck_warned_at"),
         ("calendar", bot_state, "calendar_warned_at"), ("ranges", bot_state, "long_range_warned_at"),
+        ("token", bot_state.get("token_warned") or {}, "at"),
         ("webhook", bot_state, "webhook_warned_at"))]
     parts = [f"{name} {when}" for name, when in warned if when]
     if parts:

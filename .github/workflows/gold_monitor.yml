@@ -59,4 +59,7 @@ jobs:
           GIST_GITHUB_TOKEN:    ${{ secrets.GIST_GITHUB_TOKEN }}
           GIST_ID:              ${{ secrets.GIST_ID }}
           TWELVE_DATA_API_KEY:  ${{ secrets.TWELVE_DATA_API_KEY }}
+          # Expiry (YYYY-MM-DD) of the cron-job.org dispatch token, for the
+          # owner's heads-up 14 and 3 days before. A date, not a secret.
+          DISPATCH_TOKEN_EXPIRES: ${{ vars.DISPATCH_TOKEN_EXPIRES }}
         run: python gold_monitor.py

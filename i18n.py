@@ -106,6 +106,34 @@ STRINGS: dict[str, dict[str, str]] = {
                "คำนวณล่าสุด: {when} การดึงข้อมูลทองรายวันจาก Yahoo ทุกคืนล้มเหลว "
                "/predict จะซ่อนช่วงราคา 1 สัปดาห์–6 เดือนเมื่อเก่ากว่า {days} วัน"),
     },
+    # Owner: the cron-job.org token that triggers the 5-minute runs.
+    "monitor.token_expiring": {
+        "en": ("🔑 <b>The cron-job.org token expires in {days} days</b> ({date})\n"
+               "After that the 5-minute runs stop and only GitHub's backup schedule is left, "
+               "hours apart. Make a new fine-grained token (Actions: read and write), put it in "
+               "the cron-job.org job, then set the repo variable DISPATCH_TOKEN_EXPIRES to its new date."),
+        "my": ("🔑 <b>cron-job.org token က {days} ရက်နေရင် သက်တမ်းကုန်ပါမယ်</b> ({date})\n"
+               "ကုန်သွားရင် ၅ မိနစ်တစ်ခါ run တာ ရပ်သွားပြီး နာရီပေါင်းများစွာ ခြားတဲ့ GitHub ရဲ့ အရန် schedule ပဲ ကျန်ပါမယ်။ "
+               "Fine-grained token အသစ် (Actions: read and write) လုပ်ပြီး cron-job.org job ထဲ ထည့်ပါ။ "
+               "ပြီးရင် repo variable DISPATCH_TOKEN_EXPIRES ကို ရက်အသစ်နဲ့ ပြင်ပါ။"),
+        "th": ("🔑 <b>token ของ cron-job.org จะหมดอายุในอีก {days} วัน</b> ({date})\n"
+               "หลังจากนั้นการรันทุก 5 นาทีจะหยุด เหลือแค่ตารางสำรองของ GitHub ที่ห่างกันหลายชั่วโมง "
+               "สร้าง fine-grained token ใหม่ (Actions: read and write) ใส่ใน job ของ cron-job.org "
+               "แล้วแก้ repo variable DISPATCH_TOKEN_EXPIRES เป็นวันที่ใหม่"),
+    },
+    "monitor.token_expired": {
+        "en": ("🛑 <b>The cron-job.org token has expired</b> ({date})\n"
+               "Runs now come only from GitHub's backup schedule, hours apart, so alerts arrive "
+               "late or not at all. Make a new token, put it in the cron-job.org job, then "
+               "update DISPATCH_TOKEN_EXPIRES."),
+        "my": ("🛑 <b>cron-job.org token သက်တမ်းကုန်သွားပါပြီ</b> ({date})\n"
+               "အခု run တွေက နာရီပေါင်းများစွာ ခြားတဲ့ GitHub ရဲ့ အရန် schedule ကနေပဲ လာလို့ alert တွေ "
+               "နောက်ကျ ဒါမှမဟုတ် ပျောက်နိုင်ပါတယ်။ Token အသစ်လုပ်ပြီး cron-job.org job ထဲ ထည့်ပါ၊ "
+               "ပြီးရင် DISPATCH_TOKEN_EXPIRES ကို ပြင်ပါ။"),
+        "th": ("🛑 <b>token ของ cron-job.org หมดอายุแล้ว</b> ({date})\n"
+               "ตอนนี้การรันมาจากตารางสำรองของ GitHub เท่านั้น ห่างกันหลายชั่วโมง การแจ้งเตือนอาจช้าหรือหายไป "
+               "สร้าง token ใหม่ ใส่ใน job ของ cron-job.org แล้วแก้ DISPATCH_TOKEN_EXPIRES"),
+    },
     "status.title": {"en": "🩺 <b>Bot status</b>", "my": "🩺 <b>Bot အခြေအနေ</b>",
                      "th": "🩺 <b>สถานะบอท</b>"},
     "status.last_run": {
@@ -162,6 +190,21 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "📐 Ranges: not calibrated yet",
         "my": "📐 Range: မတွက်ရသေးပါ",
         "th": "📐 ช่วงราคา: ยังไม่ได้คำนวณ",
+    },
+    "status.token": {
+        "en": "🔑 Dispatch token: {days} days left ({date}){flag}",
+        "my": "🔑 Dispatch token: {days} ရက် ကျန် ({date}){flag}",
+        "th": "🔑 Dispatch token: เหลือ {days} วัน ({date}){flag}",
+    },
+    "status.token_expired": {
+        "en": "🔑 Dispatch token: expired {date} ⚠️",
+        "my": "🔑 Dispatch token: {date} မှာ သက်တမ်းကုန်ပြီ ⚠️",
+        "th": "🔑 Dispatch token: หมดอายุแล้ว {date} ⚠️",
+    },
+    "status.token_none": {
+        "en": "🔑 Dispatch token expiry: not set (repo variable DISPATCH_TOKEN_EXPIRES)",
+        "my": "🔑 Dispatch token သက်တမ်း: မသတ်မှတ်ရသေးပါ (repo variable DISPATCH_TOKEN_EXPIRES)",
+        "th": "🔑 วันหมดอายุ dispatch token: ยังไม่ได้ตั้ง (repo variable DISPATCH_TOKEN_EXPIRES)",
     },
     "status.never": {"en": "never", "my": "မရှိသေး", "th": "ยังไม่มี"},
     "status.warnings": {
@@ -444,6 +487,52 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "   Held {held}% in tests",
         "my": "   စမ်းသပ်မှုတွင် {held}% မှန်ခဲ့",
         "th": "   ทดสอบย้อนหลังอยู่ในช่วง {held}%",
+    },
+    # The weekly alert lines (ALERT_LEVEL band) on the Sunday recap, and the
+    # alert sent when spot passes one. {rate} is the replayed touch rate.
+    "longrange.alert_lines": {
+        "en": "   🚨 Alert if gold passes {low} or {high} (reached in ~{rate}% of weeks)",
+        "my": "   🚨 {low} အောက် ဒါမှမဟုတ် {high} အထက် ရောက်ရင် alert ပို့မယ် (အပတ် ~{rate}% မှာသာ ရောက်ခဲ့)",
+        "th": "   🚨 แจ้งเตือนถ้าราคาผ่าน {low} หรือ {high} (เคยไปถึงราว {rate}% ของสัปดาห์)",
+    },
+    "longrange.break_up": {
+        "en": ("📐 <b>Gold passed this week's upper alert line</b> ⬆️\n"
+               "{price}/oz is above {line}, set on Sunday. Gold got that far up in about "
+               "{rate}% of weeks since {since}. Sunday's 80% range: {low} – {high}.\n"
+               "<i>How far it has come, not where it goes next.</i>"),
+        "my": ("📐 <b>ရွှေဈေးက ဒီအပတ် အပေါ် alert line ကို ကျော်သွားပါပြီ</b> ⬆️\n"
+               "{price}/oz က တနင်္ဂနွေက သတ်မှတ်ထားတဲ့ {line} ထက် မြင့်နေပါတယ်။ {since} ကစပြီး "
+               "အပတ် {rate}% လောက်မှာသာ ဒီလောက်ထိ တက်ခဲ့ပါတယ်။ တနင်္ဂနွေက 80% range: {low} – {high}\n"
+               "<i>ဘယ်လောက် ရောက်လာပြီလဲ ပြတာပါ၊ နောက် ဘယ်ကို သွားမလဲ မဟုတ်ပါ။</i>"),
+        "th": ("📐 <b>ทองผ่านเส้นแจ้งเตือนด้านบนของสัปดาห์นี้</b> ⬆️\n"
+               "{price}/oz สูงกว่า {line} ที่ตั้งไว้วันอาทิตย์ ตั้งแต่ปี {since} ทองขึ้นไปถึงระดับนี้ราว "
+               "{rate}% ของสัปดาห์ ช่วง 80% ของวันอาทิตย์: {low} – {high}\n"
+               "<i>บอกว่ามาไกลแค่ไหน ไม่ใช่ว่าจะไปทางไหนต่อ</i>"),
+    },
+    "longrange.break_down": {
+        "en": ("📐 <b>Gold passed this week's lower alert line</b> ⬇️\n"
+               "{price}/oz is below {line}, set on Sunday. Gold got that far down in about "
+               "{rate}% of weeks since {since}. Sunday's 80% range: {low} – {high}.\n"
+               "<i>How far it has come, not where it goes next.</i>"),
+        "my": ("📐 <b>ရွှေဈေးက ဒီအပတ် အောက် alert line ကို ကျော်သွားပါပြီ</b> ⬇️\n"
+               "{price}/oz က တနင်္ဂနွေက သတ်မှတ်ထားတဲ့ {line} ထက် နိမ့်နေပါတယ်။ {since} ကစပြီး "
+               "အပတ် {rate}% လောက်မှာသာ ဒီလောက်ထိ ကျခဲ့ပါတယ်။ တနင်္ဂနွေက 80% range: {low} – {high}\n"
+               "<i>ဘယ်လောက် ရောက်လာပြီလဲ ပြတာပါ၊ နောက် ဘယ်ကို သွားမလဲ မဟုတ်ပါ။</i>"),
+        "th": ("📐 <b>ทองผ่านเส้นแจ้งเตือนด้านล่างของสัปดาห์นี้</b> ⬇️\n"
+               "{price}/oz ต่ำกว่า {line} ที่ตั้งไว้วันอาทิตย์ ตั้งแต่ปี {since} ทองลงไปถึงระดับนี้ราว "
+               "{rate}% ของสัปดาห์ ช่วง 80% ของวันอาทิตย์: {low} – {high}\n"
+               "<i>บอกว่ามาไกลแค่ไหน ไม่ใช่ว่าจะไปทางไหนต่อ</i>"),
+    },
+    # /alert: where the target sits against the 1-week to 6-month ranges.
+    "longrange.alert_inside": {
+        "en": "📐 For scale: {price} is inside the {label} 80% range ({low} – {high})",
+        "my": "📐 နှိုင်းယှဉ်ရန်: {price} က {label} 80% range ({low} – {high}) အတွင်းမှာ ရှိပါတယ်",
+        "th": "📐 เทียบให้เห็นภาพ: {price} อยู่ในช่วง 80% ของ {label} ({low} – {high})",
+    },
+    "longrange.alert_beyond": {
+        "en": "📐 For scale: {price} is beyond even the {label} 80% range ({low} – {high}), so it needs an unusually big move",
+        "my": "📐 နှိုင်းယှဉ်ရန်: {price} က {label} 80% range ({low} – {high}) ရဲ့ အပြင်မှာတောင် ရှိလို့ ပုံမှန်ထက် အများကြီး လှုပ်မှ ရောက်နိုင်ပါတယ်",
+        "th": "📐 เทียบให้เห็นภาพ: {price} อยู่นอกช่วง 80% ของ {label} ({low} – {high}) ต้องเคลื่อนไหวมากผิดปกติจึงจะถึง",
     },
     "longrange.footer": {
         "en": "   From gold's daily moves, tested since {since}. A range, not a direction.",
