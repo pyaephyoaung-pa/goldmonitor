@@ -69,6 +69,7 @@ def test_cmd_predict_shows_ml_to_the_owner_only(monkeypatch):
     monkeypatch.setattr(predictor, "resolve_predictions", lambda md, h: False)
     monkeypatch.setattr(predictor, "predict", lambda h, md, lang=None: copy.deepcopy(NO_EDGE))
     monkeypatch.setattr(predictor, "prediction_hit_rates", lambda md: NO_EDGE["hit_rates"])
+    monkeypatch.setattr(bot_core.news, "fetch_headlines", lambda *a, **k: [])
     monkeypatch.setattr(bot_core, "send_message",
                         lambda text, chat_id="": sent.__setitem__(chat_id, text))
 

@@ -23,6 +23,7 @@ import pytz
 
 import events
 import i18n
+import longrange
 import news
 import storage
 import predictor
@@ -842,6 +843,25 @@ def main():
                 track["computed"] = now.isoformat()
                 model_data["ta_track"] = track
                 dirty = True
+
+        # The 1/3/6-month ranges /predict shows (longrange.py): one Yahoo
+        # fetch of daily closes a night. Wrapped like the replay above, so it
+        # can never cost the retrain, and a failed fetch is retried at most
+        # once an hour instead of on every five-minute run.
+        cal = model_data.get("long_range")
+        tried = str(model_data.get("long_range_tried") or "")[:13]
+        if (not longrange.computed_today(cal, today)
+                and tried != now.strftime("%Y-%m-%dT%H")):
+            try:
+                cal = longrange.refresh(now)
+            except Exception as e:
+                print(f"[longrange] calibration failed: {e}")
+                cal = None
+            if cal:
+                model_data["long_range"] = cal
+            else:
+                model_data["long_range_tried"] = now.isoformat()
+            dirty = True
 
         if (not last_trained or last_trained[:10] != today) and not attempted:
             if not predictor.ml_available():

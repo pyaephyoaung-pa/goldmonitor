@@ -27,7 +27,7 @@ GitHub Actions + Python — **$0 to run**.
 | Command | Description |
 |---|---|
 | `/price` | 💰 Current gold price + quick TA + the Thai Gold Traders Association's announced price |
-| `/predict` | 🔮 4h/12h/24h outlook + live hit-rate + 📏 24h expected range |
+| `/predict` | 🔮 4h/12h/24h outlook + live hit-rate + 📏 24h expected range + 📐 1-week and 1/3/6-month ranges + 📰 headlines |
 | `/chart [N]` | 📊 N-day price chart image (default 7, max 30) |
 | `/alert above\|below <USD/oz>` | 🎯 One-shot alert when spot hits a level (max 5) |
 | `/alerts` | 📋 List your price alerts |
@@ -322,6 +322,24 @@ missed below, 9.8% above) and beat the centred band at p = 0.002, while the
 centred band held 82.2% overall but in uptrends broke out above 14.9% of the
 time. On a random walk the trend band correctly loses.
 
+**📐 1-week and 1, 3 and 6-month ranges (everyone, `/predict`):** the same
+kind of band for longer horizons, from gold's daily closes since 2000 (Yahoo `GC=F`).
+`longrange.py` fetches them once a night (first run after 03:00, retried hourly
+if Yahoo fails) and stores the calibration in `model_data.json`. For the months, sigma is
+the sd of the last two years of daily returns. The week uses an EWMA (lambda
+0.94) instead, since a week is mostly the volatility of the moment: with the
+two-year sd it held 82.8% on 2004–2014 and 78.0% on 2015–2026, and with the
+EWMA 80.8% and 79.6%. The band's sides are quantiles of past 5/21/63/126-day
+moves in sigma units. A plain 80% band held only about 72% of
+the time at 3 months and 66% at 6, because gold trends for months at a time, so
+3 months uses 85% quantiles and 6 months 90%. Both were picked on 2004–2014 and
+then held 79.9% and 83.5% on 2015–2026. Each night the whole history is replayed
+walk-forward and the share that held is shown on each line ("held 80% in
+tests"). The 6-month band is wide (about −17% / +48% at 25% yearly volatility)
+and rests on about 43 independent windows. It is hidden once the calibration is
+a week old. Three recent headlines follow, as reading matter only: they are not
+an input to any band.
+
 **Monthly accuracy report:** on the 1st of each month (07:00 Bangkok),
 **Actions → Monthly Report** runs `monthly_report.py` for the month just ended
 and puts a one-page summary in the run's summary and its `monthly-report`
@@ -511,6 +529,7 @@ goldmonitor/
 ├── i18n.py                  # Translation catalogue (en / my / th) + t()
 ├── predictor.py             # TA indicators + ML prediction (honest OOS eval)
 ├── rangecast.py             # 24h expected-range forecast + its live record
+├── longrange.py             # 1-week and 1/3/6-month ranges from daily closes (/predict)
 ├── backtest.py              # Offline walk-forward bench for the predictor
 ├── monthly_report.py        # Month-end accuracy summary (live record + bench)
 ├── storage.py               # GitHub Gist persistent storage
