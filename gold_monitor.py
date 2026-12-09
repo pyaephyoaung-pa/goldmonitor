@@ -694,6 +694,24 @@ def main():
         for level in RISE_LEVELS:
             state[level["key"]] = False
 
+    # ── Weekly alert lines (longrange.py) ───────────────────────
+    # Sunday's band carries two lines gold reached in only about 1 week in
+    # 10. Passing one goes to everyone, once per side per week. The "sent"
+    # mark is saved BEFORE sending: a mark that did not land would resend the
+    # alert every five minutes. Never on a stand-in copy of the model data,
+    # which could not be saved. The evening below reloads model data, so it
+    # sees the mark.
+    try:
+        week_md = storage.load_model_data()
+        if not storage.is_stand_in(storage.MODEL_DATA_FILE):
+            breaks = longrange.week_breaks(week_md, usd_oz, thb_gram, now)
+            if breaks and storage.save_model_data(week_md):
+                for side, entry, price in breaks:
+                    notify(lambda lang, s=side, e=entry, p=price:
+                           longrange.break_text(s, e, p, lang))
+    except Exception as e:
+        print(f"[monitor] weekly alert check failed: {e}")
+
     # ── Evening Summary (8pm BKK; window to 11:55pm absorbs Actions delays) ──
     if 20 <= hour <= 23 and not state.get("evening_sent"):
         # Not -d: negating a zero drop gives -0.0, which renders as "-0.00%"
@@ -939,7 +957,11 @@ def main():
         model_now = storage.load_model_data()
         ranges = (not storage.is_stand_in(storage.MODEL_DATA_FILE)
                   and bot_core.warn_owner_if_long_range_stale(_bot_state, model_now, now))
-        if feed or calendar or ranges:
+        # The cron-job.org token that triggers these runs: its expiry date is
+        # the repo variable DISPATCH_TOKEN_EXPIRES (a date, not a secret).
+        token = bot_core.warn_owner_if_token_expiring(
+            _bot_state, os.environ.get("DISPATCH_TOKEN_EXPIRES"), now)
+        if feed or calendar or ranges or token:
             storage.save_bot_state(_bot_state)
     except Exception as e:
         print(f"[monitor] input checks failed: {e}")

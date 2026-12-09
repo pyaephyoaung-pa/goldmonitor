@@ -61,7 +61,7 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 | `/portfolio` | 📊 Portfolio P&L |
 | `/setthreshold N` | ⚙️ Drop alert % ပြောင်းပါ |
 | `/setrisethreshold N` | 📈 Rise alert % ပြောင်းပါ |
-| `/status` | 🩺 Bot အခြေအနေ: နောက်ဆုံး run၊ hourly history၊ price feed၊ models၊ calendar၊ range တွက်ချိန် |
+| `/status` | 🩺 Bot အခြေအနေ: နောက်ဆုံး run၊ hourly history၊ price feed၊ models၊ calendar၊ range တွက်ချိန်၊ dispatch token |
 | `/backup` | 🗄 Backup file: မှတ်တမ်း၊ subscribers၊ alerts၊ settings၊ price history — `python restore_backup.py FILE --apply` နဲ့ ပြန်ထည့်ပါ |
 
 Commands reply **instantly via webhook** (primary); the Actions poller is a fallback that checks every **15 minutes**. `/help` and `/start` show **inline buttons** — tap instead of typing.
@@ -74,7 +74,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 |---|---|
 | မနက် 6am–2pm (once) | 🌅 Open ဈေး + trend + TA reading (1h) |
 | ညနေ 8–9pm | 🌙 Summary + trends + portfolio + prediction + 📏 24h ဈေးအပိုင်းအခြား |
-| တနင်္ဂနွေ ညနေ | 📅 Weekly recap (week change, high/low, best/worst day) + 📐 နောက်တစ်ပတ် ဈေးအပိုင်းအခြားနဲ့ live record |
+| တနင်္ဂနွေ ညနေ | 📅 Weekly recap (week change, high/low, best/worst day) + 📐 နောက်တစ်ပတ် ဈေးအပိုင်းအခြား၊ 🚨 alert line နဲ့ live record |
 | FOMC / CPI / NFP / PCE မထွက်ခင် ~2 နာရီ | 📅 တစ်ကြိမ်တည်း ကြိုတင်သတိပေးချက် |
 | Spot ဈေးက owner ရဲ့ ပျမ်းမျှ ဝယ်ဈေးကို ဖြတ်တဲ့အခါ | 💼 Owner သာ — အပေါ်/အောက် ဖြတ်တိုင်း တစ်ကြိမ် |
 | ဈေးကွက်ဖွင့်ချိန် price source ရပ်သွားရင် | 🔀 Owner သာ — ပြန်မလှုပ်မချင်း တခြား source ကို ပြောင်းသုံး |
@@ -192,8 +192,7 @@ GitHub က `*/5` schedule ကို အချိန်မှန် run ပေး
    https://github.com/settings/personal-access-tokens/new (*fine-grained token*)
    - Repository access: **Only select repositories** → `goldmonitor`
    - Permissions → Repository → **Actions: Read and write** (ကျန်တာ ဘာမှ မပေးပါနဲ့)
-   - Expiration: တစ်နှစ်အထိ — calendar မှာ reminder ထားပါ။ Token သက်တမ်းကုန်ရင်
-     trigger ရပ်သွားပြီး အပေါ်က သတိပေးချက်နဲ့ သိရပါမယ်။
+   - Expiration: တစ်နှစ်အထိ။ အဆင့် 4 အတွက် ကုန်မယ့်ရက်ကို မှတ်ထားပါ။
 2. **Token အလုပ်လုပ်မလုပ် စစ်ပါ** — `HTTP 204` ထွက်ပြီး Actions မှာ *workflow_dispatch*
    run အသစ် ပေါ်ရပါမယ်:
 
@@ -214,6 +213,15 @@ curl -s -o /dev/null -w "HTTP %{http_code}\n" -X POST \
      `Accept: application/vnd.github+json`, `Content-Type: application/json`;
      body `{"ref":"main"}`
    - Job history မှာ `204` response တွေ ပေါ်ရင် အလုပ်လုပ်နေပါပြီ။
+4. **Token ကုန်မယ့်ရက်ကို bot ကို ပြောထားပါ** — ဒါဆိုရင် alert တွေ နောက်ကျမှ သိရမယ့်အစား
+   ကုန်ခါနီး ၁၄ ရက်နဲ့ ၃ ရက်မှာ (ကုန်သွားရင် နေ့တိုင်း) သတိပေးပါမယ်။ Repo variable ကို
+   token ကုန်မယ့်ရက်နဲ့ ထည့်ပါ (ရက်စွဲပဲ၊ secret မဟုတ်ပါ)။ Token အသစ်လဲတိုင်း ပြန်ပြင်ပါ:
+
+```bash
+gh variable set DISPATCH_TOKEN_EXPIRES --body 2027-12-01
+```
+
+   ကျန်ရက်ကို `/status` မှာ ကြည့်လို့ရပါတယ်။
 
 > ဒီ token က ဒီ repo ရဲ့ workflow run တွေကို စတာ၊ ပြန် run တာ၊ ရပ်တာ၊ ဖျက်တာပဲ
 > လုပ်နိုင်ပါတယ်။ Secrets ဖတ်တာ၊ code ပြင်တာ မလုပ်နိုင်ပါ။ ပေါက်ကြားသွားရင် အဲဒီ settings
@@ -356,6 +364,21 @@ the recap shows next week's band (with its 🏪 line) and stores that same band.
 Seven days later it is graded against spot, the same way as the 24h range: a
 data gap past the target voids it. The tally ("live 3/4") sits on the Sunday
 block, the 1-week line in `/predict` and the monthly report.
+
+**🚨 Weekly alert lines:** the 80% band says where the week *ends*; on the way there
+gold touched its edge in about 35% of weeks (daily highs and lows, 2003–2026), too
+often to alert on. The edges of the 95% band were touched in about 10% of weeks,
+roughly five a year, so those are the alert lines. The Sunday recap shows them; when
+spot passes one during the week, everyone gets one alert for that side ("gold got
+that far up in about 5.6% of weeks since 2003"). The rates are recomputed nightly
+from daily highs and lows. Those are futures extremes, so if anything they overstate
+how often 5-minute spot samples get there. The "sent" mark is saved before the
+alert goes out, so a failed save cannot turn into an alert every five minutes.
+
+**📐 `/alert` context:** when you set a price alert, the reply also says which range
+the target sits in ("inside the 1 month 80% range"), or that it is beyond even the
+6-month one. The ranges describe where gold ended in past cases, not whether it
+touched a price on the way, so this understates how reachable a target is.
 
 **Calibration watchdog:** if the nightly calibration has not landed for 48 hours,
 the owner gets one Telegram warning a day until it does (`/predict` drops the

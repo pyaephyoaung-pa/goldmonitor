@@ -50,6 +50,17 @@ The week is the exception: it matures in seven days, so it also keeps a LIVE
 record. Each Sunday evening the band the recap shows is stored, graded a week
 later against spot, and the tally sits next to it ("live 3/4 so far").
 
+The weekly alert lines
+
+The 80% band is a statement about where the week ENDS. On the way there gold
+wanders further: it touched the 80% band's edge in 35% of weeks (daily highs
+and lows, 2003-2026), too often to alert on. The 95% band's edge was touched
+in about 9.5% of weeks, roughly five a year, so that is the alert line. The
+Sunday recap shows it, the monitor sends one alert per side per week when
+spot passes it, and the touch rate quoted is recomputed nightly from daily
+highs and lows (futures extremes, so if anything it overstates how often
+5-minute spot samples get there).
+
 Baht bar prices (the 🏪 lines)
 
 Gold in baht is gold in dollars times USD/THB, and the two partly cancel:
@@ -66,7 +77,7 @@ from __future__ import annotations
 
 import bisect
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -105,14 +116,24 @@ HORIZONS = (
 # without a refresh means the nightly fetch is broken.
 MAX_AGE_DAYS = 7
 
+# The weekly alert lines: the edge of this band, not the 80% one.
+ALERT_LEVEL = 0.95
+# A daily high/low further than this from its close is a misprint.
+MAX_BAR_SPREAD = 0.2
+
 # The weekly live record: one band a Sunday, graded seven days on.
 WEEK_KEY = "1w"
 WEEK_HOURS = 7 * 24
 WEEK_LOG_CAP = 104               # two years of Sundays
 
 
-def fetch_daily_closes(symbol: str = SYMBOL) -> list:
-    """[(unix_ts, close), ...] oldest first, or [] on any failure."""
+def fetch_daily_closes(symbol: str = SYMBOL, with_range: bool = False) -> list:
+    """[(unix_ts, close), ...] oldest first, or [] on any failure.
+
+    with_range: [(unix_ts, close, high, low)] instead. A missing or
+    implausible high/low falls back to the close, which can only make a
+    touch look rarer, never invent one.
+    """
     try:
         r = requests.get(
             YAHOO_URL.format(symbol=symbol),
@@ -122,12 +143,24 @@ def fetch_daily_closes(symbol: str = SYMBOL) -> list:
         r.raise_for_status()
         result = r.json()["chart"]["result"][0]
         stamps = result["timestamp"]
-        closes = result["indicators"]["quote"][0]["close"]
+        quote = result["indicators"]["quote"][0]
+        closes = quote["close"]
+        highs = quote.get("high") or [None] * len(closes)
+        lows = quote.get("low") or [None] * len(closes)
     except Exception as e:  # noqa: BLE001
         print(f"[longrange] daily fetch failed for {symbol}: {e}")
         return []
-    return [(int(t), float(c)) for t, c in zip(stamps, closes)
-            if c is not None and c > 0]
+    out = []
+    for t, c, h, lo in zip(stamps, closes, highs, lows):
+        if c is None or c <= 0:
+            continue
+        if not with_range:
+            out.append((int(t), float(c)))
+            continue
+        h = float(h) if h is not None and c <= h <= c * (1 + MAX_BAR_SPREAD) else float(c)
+        lo = float(lo) if lo is not None and c * (1 - MAX_BAR_SPREAD) <= lo <= c else float(c)
+        out.append((int(t), float(c), h, lo))
+    return out
 
 
 def _utc_day(ts: int) -> str:
@@ -184,14 +217,23 @@ def _quantile(sorted_xs: list, p: float) -> float:
     return sorted_xs[lo] + (sorted_xs[hi] - sorted_xs[lo]) * (i - lo)
 
 
-def _horizon(prices: list, sigmas: list, days: int, level: float) -> dict | None:
-    """Today's quantiles for one horizon, and the walk-forward replay."""
+def _horizon(prices: list, sigmas: list, days: int, level: float,
+             highs: list | None = None, lows: list | None = None) -> dict | None:
+    """Today's quantiles for one horizon, and the walk-forward replay.
+
+    With highs and lows (the week only), also the ALERT_LEVEL lines and how
+    often the path touched them before the horizon ended, per side.
+    """
     n = len(prices)
     z = [None] * n
     for t in range(n - days):
         if sigmas[t]:
             z[t] = math.log(prices[t + days] / prices[t]) / (sigmas[t] * math.sqrt(days))
     a = (1 - level) / 2
+
+    paths = highs is not None and lows is not None
+    aa = (1 - ALERT_LEVEL) / 2
+    touch = {"up": 0, "down": 0, "any": 0}
 
     # Replay: the band at origin t knows only the moves that ended by t.
     past, held, tested, first = [], 0, 0, None
@@ -204,11 +246,28 @@ def _horizon(prices: list, sigmas: list, days: int, level: float) -> dict | None
         tested += 1
         held += _quantile(past, a) <= z[t] <= _quantile(past, 1 - a)
         first = t if first is None else first
+        if paths:
+            scale = sigmas[t] * math.sqrt(days)
+            up = max(highs[t + 1:t + days + 1]) > prices[t] * math.exp(_quantile(past, 1 - aa) * scale)
+            down = min(lows[t + 1:t + days + 1]) < prices[t] * math.exp(_quantile(past, aa) * scale)
+            touch["up"] += up
+            touch["down"] += down
+            touch["any"] += up or down
 
     every = sorted(v for v in z if v is not None)
     if len(every) < MIN_PAST or not tested:
         return None
-    return {
+    extra = {}
+    if paths:
+        extra = {
+            "alert_level": ALERT_LEVEL,
+            "alert_lo_z": round(_quantile(every, aa), 4),
+            "alert_hi_z": round(_quantile(every, 1 - aa), 4),
+            "touch_up": round(touch["up"] / tested * 100, 1),
+            "touch_down": round(touch["down"] / tested * 100, 1),
+            "touch_any": round(touch["any"] / tested * 100, 1),
+        }
+    return {**extra,
         "days": days,
         "level": level,
         "lo_z": round(_quantile(every, a), 4),
@@ -222,17 +281,26 @@ def _horizon(prices: list, sigmas: list, days: int, level: float) -> dict | None
 
 
 def calibrate(rows: list, now: datetime | None = None) -> dict | None:
-    """Everything /predict needs, from [(unix_ts, close), ...]. None if short."""
+    """Everything /predict needs, from [(unix_ts, close[, high, low]), ...].
+
+    None if short. Rows with highs and lows also give the week its alert
+    lines and their touch rates.
+    """
     if len(rows) < MIN_CLOSES:
         return None
-    stamps = [t for t, _ in rows]
-    prices = [c for _, c in rows]
+    stamps = [r[0] for r in rows]
+    prices = [r[1] for r in rows]
+    ranged = all(len(r) >= 4 for r in rows)
+    highs = [r[2] for r in rows] if ranged else None
+    lows = [r[3] for r in rows] if ranged else None
     sigmas = {"sd": rolling_sigmas(prices), "ewma": ewma_sigmas(prices)}
     if not sigmas["sd"][-1]:
         return None
     horizons = {}
     for key, days, level, kind in HORIZONS:
-        h = _horizon(prices, sigmas[kind], days, level)
+        week = key == WEEK_KEY
+        h = _horizon(prices, sigmas[kind], days, level,
+                     highs if week else None, lows if week else None)
         if h:
             first = h.pop("first")
             h["since"] = datetime.fromtimestamp(stamps[first], timezone.utc).year
@@ -256,10 +324,11 @@ def refresh(now: datetime | None = None) -> dict | None:
     The baht calibration rides along under "thb" when USD/THB is there too;
     without it the dollar bands still stand, just without the 🏪 lines.
     """
-    gold = fetch_daily_closes(SYMBOL)
-    cal = calibrate(gold, now)
+    bars = fetch_daily_closes(SYMBOL, with_range=True)
+    cal = calibrate(bars, now)
     if not cal:
         return None
+    gold = [(r[0], r[1]) for r in bars]
     thb = calibrate(baht_rows(gold, fetch_daily_closes(FX_SYMBOL)), now)
     if thb:
         cal["thb"] = {"asof": thb["asof"], "closes": thb["closes"],
@@ -394,6 +463,13 @@ def week_band(cal, history: list, now: datetime | None = None) -> dict | None:
     if not row:
         return None
     out = dict(row, basis=basis, price=price)
+    h = cal["horizons"][WEEK_KEY]
+    if "alert_hi_z" in h:
+        scale = h["sigma"] * math.sqrt(h["days"])
+        out.update(alert_low=round(price * math.exp(h["alert_lo_z"] * scale), 2),
+                   alert_high=round(price * math.exp(h["alert_hi_z"] * scale), 2),
+                   touch_up=h.get("touch_up"), touch_down=h.get("touch_down"),
+                   touch_any=h.get("touch_any"))
     bar = next((b for b in bands(cal, _bar_price(point), "thb")
                 if b["key"] == WEEK_KEY), None)
     if bar:
@@ -408,10 +484,61 @@ def record_week(model_data: dict, band: dict | None, now_iso: str) -> bool:
     log = model_data.setdefault("week_ranges", [])
     if any(str(e.get("ts") or "")[:10] == now_iso[:10] for e in log):
         return False
-    log.append({"ts": now_iso, "basis": band["basis"], "price_at": band["price"],
-                "low": band["low"], "high": band["high"], "resolved": False})
+    entry = {"ts": now_iso, "basis": band["basis"], "price_at": band["price"],
+             "low": band["low"], "high": band["high"], "resolved": False}
+    if band.get("alert_high"):
+        entry.update({k: band[k] for k in ("alert_low", "alert_high", "touch_up",
+                                           "touch_down", "since")},
+                     alerted=[])
+    log.append(entry)
     model_data["week_ranges"] = log[-WEEK_LOG_CAP:]
     return True
+
+
+def week_breaks(model_data: dict, usd_oz, thb_gram, now: datetime) -> list:
+    """[(side, entry, price)] for alert lines passed for the first time.
+
+    Only this week's band counts (drawn within the last 7 days, not yet
+    graded), and each side fires once: the side is added to the entry's
+    "alerted" list here, so the caller must save model_data after sending.
+    """
+    log = model_data.get("week_ranges") or []
+    if not log:
+        return []
+    entry = log[-1]
+    if entry.get("resolved") or "alert_high" not in entry:
+        return []
+    try:
+        t0 = datetime.fromisoformat(entry["ts"])
+        if not (t0 <= now < t0 + timedelta(hours=WEEK_HOURS)):
+            return []
+    except (KeyError, TypeError, ValueError):
+        return []
+    price = usd_oz if entry.get("basis", "usd") == "usd" else thb_gram
+    if price is None:
+        return []
+    alerted = entry.setdefault("alerted", [])
+    out = []
+    if price > entry["alert_high"] and "above" not in alerted:
+        alerted.append("above")
+        out.append(("above", entry, price))
+    if price < entry["alert_low"] and "below" not in alerted:
+        alerted.append("below")
+        out.append(("below", entry, price))
+    return out
+
+
+def break_text(side: str, entry: dict, price: float, lang: str | None = None) -> str:
+    """The alert for a passed weekly alert line."""
+    basis = entry.get("basis", "usd")
+    up = side == "above"
+    rate = entry.get("touch_up" if up else "touch_down")
+    return i18n.t("longrange.break_up" if up else "longrange.break_down", lang,
+                  price=_money(price, basis),
+                  line=_money(entry["alert_high" if up else "alert_low"], basis),
+                  low=_money(entry["low"], basis), high=_money(entry["high"], basis),
+                  rate=rate if rate is not None else "?",
+                  since=entry.get("since", "?"))
 
 
 def _timeline(history: list, basis: str) -> tuple:
@@ -490,7 +617,39 @@ def week_block(band: dict | None, record_: dict | None, lang: str | None = None)
         lines.append(_bar_line(band["bar"], lang))
     lines.append(i18n.t("longrange.tested", lang, held=round(band["held"]))
                  + _live_text(record_, lang))
+    if band.get("alert_high"):
+        lines.append(i18n.t("longrange.alert_lines", lang,
+                            low=_money(band["alert_low"], band["basis"]),
+                            high=_money(band["alert_high"], band["basis"]),
+                            rate=band.get("touch_any", "?")))
     return "\n".join(lines)
+
+
+# ── Context for a price alert ───────────────────────────────────
+
+def alert_context(cal, usd_oz: float, target: float, direction: str,
+                  lang: str | None = None, now: datetime | None = None) -> str:
+    """Where a /alert target sits against the ranges, or "".
+
+    Names the shortest horizon whose 80% band reaches the target on its side.
+    It reads where gold ENDED in past cases, not whether it touched the price
+    on the way, so it understates how reachable a target is, never overstates.
+    """
+    if not is_current(cal, now) or not usd_oz:
+        return ""
+    rows = bands(cal, usd_oz)
+    if not rows:
+        return ""
+    above = direction == "above"
+    for b in rows:
+        if (b["high"] >= target) if above else (b["low"] <= target):
+            return i18n.t("longrange.alert_inside", lang, price=_money(target, "usd"),
+                          label=i18n.t(f"longrange.{b['key']}", lang),
+                          low=_money(b["low"], "usd"), high=_money(b["high"], "usd"))
+    last = rows[-1]
+    return i18n.t("longrange.alert_beyond", lang, price=_money(target, "usd"),
+                  label=i18n.t(f"longrange.{last['key']}", lang),
+                  low=_money(last["low"], "usd"), high=_money(last["high"], "usd"))
 
 
 if __name__ == "__main__":

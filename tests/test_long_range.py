@@ -245,11 +245,18 @@ def test_cmd_predict_reads_the_stored_calibration_and_headlines(monkeypatch):
 
 # ── The nightly job ─────────────────────────────────────────────
 
-def _fetch_by_symbol(symbol=longrange.SYMBOL):
+def _ranged(rows, spread=0.004):
+    """(ts, close) -> (ts, close, high, low), a fixed spread either side."""
+    return [(t, c, c * (1 + spread), c * (1 - spread)) for t, c in rows]
+
+
+def _fetch_by_symbol(symbol=longrange.SYMBOL, with_range=False):
     """Gold for GC=F, a baht rate around 33 for THB=X, on the same days."""
     if symbol == longrange.FX_SYMBOL:
-        return _walk(1600, seed=11, vol=0.003, start=33.0)
-    return _walk(1600)
+        rows = _walk(1600, seed=11, vol=0.003, start=33.0)
+    else:
+        rows = _walk(1600)
+    return _ranged(rows) if with_range else rows
 
 
 def test_the_nightly_run_stores_a_calibration(monkeypatch):
@@ -328,8 +335,8 @@ def test_baht_rows_pair_gold_and_the_rate_by_day_and_drop_misprints():
 
 def test_refresh_keeps_the_dollar_bands_when_the_baht_rate_fails(monkeypatch):
     monkeypatch.setattr(longrange, "fetch_daily_closes",
-                        lambda symbol=longrange.SYMBOL:
-                        [] if symbol == longrange.FX_SYMBOL else _walk(1600))
+                        lambda symbol=longrange.SYMBOL, with_range=False:
+                        [] if symbol == longrange.FX_SYMBOL else _ranged(_walk(1600)))
     cal = longrange.refresh(NOW)
     assert cal and "thb" not in cal
     assert longrange.bands(cal, 60000.0, "thb") == []
