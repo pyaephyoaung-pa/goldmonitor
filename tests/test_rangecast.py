@@ -3,6 +3,7 @@ honest about closed markets, and graded the way the direction calls are."""
 import random
 from datetime import datetime, timedelta
 
+import pytest
 import pytz
 
 import backtest
@@ -127,7 +128,43 @@ def test_pending_ranges_wait_and_gaps_are_voided():
 def test_track_needs_enough_graded_ranges():
     graded = [{"resolved": True, "inside": i % 4 != 0} for i in range(8)]
     assert rangecast.track({"ranges": graded[:4]}) is None
-    assert rangecast.track({"ranges": graded}) == {"n": 8, "inside": 6, "rate": 75}
+    got = rangecast.track({"ranges": graded})
+    assert {k: got[k] for k in ("n", "inside", "rate")} == {"n": 8, "inside": 6, "rate": 75}
+
+
+def test_each_night_records_width_and_which_side_a_miss_fell():
+    history = _walk(100, regimes=False)
+    md = {}
+    t0 = history[10]["ts"]
+    price = history[10]["thb_gram"]
+    rangecast.record(md, _rng(price * 0.99, price * 1.01, price), t0)   # wide
+    rangecast.record(md, _rng(price * 2, price * 3, price), t0)        # band above: missed below
+    rangecast.record(md, _rng(price / 3, price / 2, price), t0)        # band below: missed above
+    assert md["ranges"][0]["width_pct"] == pytest.approx(2.0, abs=0.01)
+    rangecast.resolve(md, history)
+    assert [r["miss"] for r in md["ranges"][1:]] == ["below", "above"]
+    assert md["ranges"][0]["miss"] in (None, "below", "above")
+    assert (md["ranges"][0]["miss"] is None) == md["ranges"][0]["inside"]
+
+
+def test_track_splits_misses_and_held_share_by_trend():
+    def r(inside, trend=None, miss=None, width=2.0):
+        out = {"resolved": True, "inside": inside, "low": 100, "high": 110,
+               "actual": 105 if inside else (90 if miss == "below" else 120),
+               "width_pct": width}
+        if trend:
+            out["trend"] = trend
+        return out
+    ranges = [r(True, "up"), r(True, "up"), r(False, "up", "below"),
+              r(True, "down", width=4.0), r(False, None, "above"),
+              # Graded before "miss" and "width_pct" were stored.
+              {"resolved": True, "inside": False, "low": 100, "high": 110, "actual": 99}]
+    got = rangecast.track({"ranges": ranges})
+    assert (got["n"], got["inside"], got["below"], got["above"]) == (6, 3, 2, 1)
+    assert got["mean_width"] == pytest.approx(2.4)
+    assert got["by_trend"]["up"] == {"n": 3, "inside": 2, "rate": 67}
+    assert got["by_trend"]["down"]["rate"] == 100
+    assert got["by_trend"]["centred"] == {"n": 2, "inside": 0, "rate": 0}
 
 
 def test_log_is_capped():

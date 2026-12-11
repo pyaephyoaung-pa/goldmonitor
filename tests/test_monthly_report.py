@@ -55,7 +55,7 @@ def test_live_ranges_split_misses_by_side_and_trend():
     ]}
     s = mr.live_ranges(md, start, end)
     assert (s["n"], s["inside"], s["below"], s["above"]) == (3, 1, 1, 1)
-    assert s["by_trend"]["up"] == {"n": 2, "inside": 1, "below": 1, "above": 0}
+    assert s["by_trend"]["up"] == {"n": 2, "inside": 1, "below": 1, "above": 0, "rate": 0.5}
     assert s["by_trend"]["centred"]["above"] == 1
     assert mr.live_ranges({"ranges": []}, start, end) is None
 
@@ -111,18 +111,115 @@ def test_headline_judges_the_range_on_the_replay_until_live_has_enough():
     assert f"12/{mr.MIN_LIVE_RANGE}" in line and "live" in line
 
 
-def test_live_edge_needs_the_corrected_threshold():
-    # 21/30 is p = 0.021: passes 0.05 alone, not 0.05 / 3.
-    s = {"n": 30, "correct": 21, "rate": 0.7, "p_value": mr._one_sided(21, 30)}
-    assert mr._live_verdict(s, 1) == "✅"
-    assert mr._live_verdict(s, 3) == "❔ likely chance"
-    assert mr._live_verdict({"rate": 0.4, "p_value": 0.9}, 3) == "–"
+def test_wilson_interval_matches_the_textbook_values():
+    lo, hi = mr.wilson(19, 30)
+    assert (round(lo, 3), round(hi, 3)) == (0.455, 0.781)
+    lo, hi = mr.wilson(21, 30)
+    assert (round(lo, 3), round(hi, 3)) == (0.521, 0.833)
+    assert mr.wilson(0, 0) is None
+    assert mr.wilson(0, 5)[0] == 0.0 and mr.wilson(5, 5)[1] == 1.0
+
+
+def test_live_calls_are_judged_against_always_up_on_the_same_windows():
+    start, end = mr.month_bounds("2026-11")
+    calls = []
+    # 21 of 30 right, and 18 of the 30 days went UP: always-UP scores 60%.
+    for i in range(30):
+        actual = "UP" if i < 18 else "DOWN"
+        right = i < 21
+        calls.append({"ts": _ts(2026, 11, 1 + i % 28, 20 if i < 28 else 21),
+                      "horizon": "24h", "resolved": True, "correct": right,
+                      "actual": actual, "direction": actual if right else
+                      ("DOWN" if actual == "UP" else "UP")})
+    s = mr.live_direction({"predictions": calls}, start, end)["24h"]
+    assert (s["n"], s["correct"], s["ups"]) == (30, 21, 18)
+    assert s["always_up"] == pytest.approx(0.6)
+    # 70% looks good, but its interval (52% to 83%) reaches below 60%.
+    assert s["edge"] is False
+    assert s["ci"][0] == pytest.approx(0.521, abs=1e-3)
+
+
+def test_live_calls_without_their_outcome_have_no_baseline():
+    start, end = mr.month_bounds("2026-11")
+    md = {"predictions": [{"ts": _ts(2026, 11, 3), "horizon": "24h",
+                           "resolved": True, "correct": True}]}
+    s = mr.live_direction(md, start, end)["24h"]
+    assert s["always_up"] is None and s["edge"] is None
+    assert mr._verdict(s, "24h") == "no baseline"
+
+
+def test_only_the_primary_horizon_gets_a_verdict():
+    s = mr.judge({"n": 100, "correct": 90, "always_up": 0.5})
+    assert s["edge"] is True
+    assert mr._verdict(s, mr.PRIMARY_HORIZON) == "✅ yes"
+    assert mr._verdict(s, "4h") == "not judged"
+
+
+def test_bench_rows_carry_the_always_up_baseline_and_an_interval():
+    history = backtest.synthetic(1500, 0)
+    bench = mr.bench_direction(history)
+    assert bench
+    for row in bench.values():
+        assert 0 <= row["always_up"] <= 1
+        lo, hi = row["ci"]
+        assert lo <= row["accuracy"] <= hi
+        assert row["edge"] is (lo > row["always_up"])
+
+
+def test_headline_reports_the_primary_horizon_with_its_interval():
+    report = {"bench_direction": {"24h": mr.judge({"n_eff": 295, "accuracy": 0.484,
+                                                   "always_up": 0.551, "has_edge": False})},
+              "live_direction": {"24h": mr.judge({"n": 30, "correct": 19, "rate": 19 / 30,
+                                                  "always_up": 0.6})}}
+    line = mr.headline(report)[0]
+    assert line.startswith("**Direction:** still a coin flip, the 24h calls")
+    assert "19/30" in line and "95% CI 45.5% to 78.1%" in line and "always-UP 60.0%" in line
 
 
 def test_a_short_live_range_record_gets_no_verdict():
     s = {**_range(1, 1), "p_value": 1.0, "p_below": 1.0, "p_above": 1.0}
     assert mr._range_row("live, this month", s).endswith("too few evenings |")
     assert "on target" in mr._range_row("replay, this month", s)
+    assert mr._range_row("replay, out of sample", s, 15).endswith("too few evenings |")
+
+
+def test_range_rows_show_the_mean_band_width():
+    start, end = mr.month_bounds("2026-11")
+    md = {"ranges": [
+        {"ts": _ts(2026, 11, 3), "low": 100, "high": 102, "price_at": 101,
+         "actual": 101, "resolved": True},
+        {"ts": _ts(2026, 11, 4), "low": 100, "high": 110, "width_pct": 3.0,
+         "actual": 105, "resolved": True},
+    ]}
+    s = mr.live_ranges(md, start, end)
+    assert s["mean_width"] == pytest.approx((200 / 101 + 3.0) / 2)
+    s.update(p_value=1.0, p_below=1.0, p_above=1.0)
+    assert f"| {s['mean_width']:.2f}% |" in mr._range_row("replay, this month", s)
+
+
+def test_out_of_sample_replay_starts_after_the_sides_were_fitted(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mr, "replay_ranges",
+                        lambda history, start=None, end=None, **kw:
+                        calls.append((start, end)) or {"n": 3})
+    _, nov_end = mr.month_bounds("2026-11")
+    before = mr.replay_out_of_sample([], nov_end, fitted_to="2026-11-30")
+    assert before["summary"] is None and not calls
+    _, dec_end = mr.month_bounds("2026-12")
+    after = mr.replay_out_of_sample([], dec_end, fitted_to="2026-11-30")
+    assert after["summary"] == {"n": 3}
+    assert calls == [(BKK.localize(datetime(2026, 12, 1)), dec_end)]
+    assert after["since"].startswith("2026-12-01T00:00:00+07")
+
+
+def test_the_report_shows_the_out_of_sample_row():
+    report = {"month": "2026-11", "start": "2026-11-01", "end": "2026-12-01",
+              "replay_month": None, "replay_all": None,
+              "replay_oos": {"since": "2026-12-01", "fitted_to": "2026-11-30",
+                             "summary": None}}
+    text = mr.format_report(report)
+    assert "| replay, out of sample (after 2026-11-30) | – |" in text
+    assert "no graded evenings" in text
 
 
 # ── The headline reaches the owner ──────────────────────────────

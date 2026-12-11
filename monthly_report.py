@@ -6,14 +6,20 @@ Monthly accuracy report: how the bot's calls did last month, in one page.
 
 Three questions, each answered two ways where it can be:
 
-  1. Direction. Did the UP/DOWN calls beat a coin flip? The LIVE record is
-     the calls the bot actually made that month (they are only recorded while
-     the market is open, so a frozen weekend price never grades one). The
-     BENCH is backtest.py's walk-forward test of the current model over about
-     two years, which is the only sample big enough to show an edge at all.
+  1. Direction. Did the UP/DOWN calls beat always guessing UP? The LIVE
+     record is the calls the bot actually made that month (they are only
+     recorded while the market is open, so a frozen weekend price never grades
+     one). The BENCH is backtest.py's walk-forward test of the current model
+     over about two years, which is the only sample big enough to show an edge
+     at all. Both are judged the same way: on one primary horizon (24h), as a
+     hit rate with a 95% Wilson interval, against the same always-UP baseline.
+     A thirty-call month cannot rule out much, and the interval says so where
+     a p-value would not.
   2. Range. Did the 24h band hold about 80% of the time? Live: the evenings
      the bot recorded. Replay: the band the bot ships today (rangecast.BOT_TREND)
-     rebuilt on every evening of the month from Yahoo history.
+     rebuilt on every evening of the month from Yahoo history, plus an
+     out-of-sample replay of only the evenings after rangecast.TREND_SIDES
+     was fitted.
   3. Balance. Were the misses split about evenly below and above the band?
      A trend-aware band that keeps missing on one side is leaning the wrong
      way. And do TREND_SIDES fitted on the newest two years still match the
@@ -54,8 +60,17 @@ P = predictor.EDGE_P_VALUE
 # A refit is suggested when any fitted side moves this far (sigma units).
 SIDES_DRIFT = 0.15
 # Live evenings needed before the headline judges the range on the live
-# record; below this the replayed month speaks for it.
+# record; below this the replayed month speaks for it. The out-of-sample
+# replay row gets a verdict from the same count on.
 MIN_LIVE_RANGE = 15
+# The one horizon the direction verdict is judged on. 24h, because it is the
+# call the evening summary shows as "Tomorrow", it matches the range's
+# horizon, and the bot records one call per evening, so no two graded 24h
+# calls share an hour of outcome. 4h and 12h stay in the table, unjudged:
+# three horizons tested on one month would find a "win" by chance alone.
+PRIMARY_HORIZON = "24h"
+# z for a two-sided 95% interval.
+Z95 = 1.959964
 
 
 # ── The month ───────────────────────────────────────────────────
@@ -93,38 +108,81 @@ def _one_sided(k: int, n: int, p: float = 0.5) -> float:
     return predictor._binomial_tail(k, n, p) if n else 1.0
 
 
+def wilson(k: float, n: float, z: float = Z95) -> tuple | None:
+    """95% Wilson score interval for k hits in n, or None for n = 0.
+
+    Wilson rather than the normal approximation: it stays inside 0..1 and is
+    honest at the 20-30 calls a month holds.
+    """
+    if not n:
+        return None
+    phat = k / n
+    denom = 1 + z * z / n
+    centre = (phat + z * z / (2 * n)) / denom
+    half = z * math.sqrt(phat * (1 - phat) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def judge(stats: dict) -> dict:
+    """Add "ci" and "edge" to a direction row holding "correct" (or
+    "accuracy" and "n_eff"), "n" and "always_up".
+
+    edge: True only when the whole 95% interval sits above the always-UP
+    baseline; None when there is no baseline to compare with.
+    """
+    n = stats.get("n_eff", stats.get("n")) or 0
+    k = stats.get("correct", stats.get("accuracy", 0) * n)
+    ci = wilson(k, n)
+    base = stats.get("always_up")
+    stats["ci"] = ci
+    stats["edge"] = None if (ci is None or base is None) else ci[0] > base
+    return stats
+
+
 # ── Live record (the bot's own logs, from model_data.json) ──────
 
 def live_direction(model_data: dict, start: datetime, end: datetime) -> dict:
-    """{horizon: {"n", "correct", "rate", "p_value"}} for calls made in the
-    month and graded since. p_value: one-sided, against a coin flip."""
+    """{horizon: {"n", "correct", "rate", "always_up", "ci", "edge"}} for calls
+    made in the month and graded since.
+
+    always_up: the share of those calls whose outcome was UP, which is the hit
+    rate always guessing UP would have scored on the same windows. None if no
+    graded call kept its outcome.
+    """
     out = {}
     for p in model_data.get("predictions") or []:
         if not _in(p.get("ts"), start, end):
             continue
         if not p.get("resolved") or p.get("void") or "correct" not in p:
             continue
-        s = out.setdefault(p.get("horizon", "?"), {"n": 0, "correct": 0})
+        s = out.setdefault(p.get("horizon", "?"),
+                           {"n": 0, "correct": 0, "ups": 0, "with_outcome": 0})
         s["n"] += 1
         s["correct"] += bool(p["correct"])
+        if p.get("actual") in ("UP", "DOWN"):
+            s["with_outcome"] += 1
+            s["ups"] += p["actual"] == "UP"
     for s in out.values():
         s["rate"] = s["correct"] / s["n"]
-        s["p_value"] = _one_sided(s["correct"], s["n"])
+        known = s.pop("with_outcome")
+        s["always_up"] = s["ups"] / known if known else None
+        judge(s)
     return dict(sorted(out.items(), key=lambda kv: int(kv[0].rstrip("h") or 0)
                        if kv[0].rstrip("h").isdigit() else 0))
 
 
 def _range_summary(graded: list, coverage: float = rangecast.COVERAGE) -> dict | None:
-    """graded: [(low, high, after, trend)]."""
+    """graded: [(low, high, after, trend, width_pct)]; width_pct may be None."""
     n = len(graded)
     if not n:
         return None
-    below = sum(after < low for low, high, after, _ in graded)
-    above = sum(after > high for low, high, after, _ in graded)
+    below = sum(g[2] < g[0] for g in graded)
+    above = sum(g[2] > g[1] for g in graded)
     inside = n - below - above
     tail = (1 - coverage) / 2
+    widths = [g[4] for g in graded if g[4] is not None]
     by_trend = {}
-    for low, high, after, tr in graded:
+    for low, high, after, tr, _ in graded:
         s = by_trend.setdefault(tr or "centred", {"n": 0, "inside": 0, "below": 0, "above": 0})
         s["n"] += 1
         if after < low:
@@ -133,8 +191,11 @@ def _range_summary(graded: list, coverage: float = rangecast.COVERAGE) -> dict |
             s["above"] += 1
         else:
             s["inside"] += 1
+    for s in by_trend.values():
+        s["rate"] = s["inside"] / s["n"]
     return {"n": n, "inside": inside, "below": below, "above": above,
             "rate": inside / n, "target": coverage,
+            "mean_width": sum(widths) / len(widths) if widths else None,
             "p_value": backtest._two_sided(inside, n, coverage),
             "p_below": backtest._two_sided(below, n, tail),
             "p_above": backtest._two_sided(above, n, tail),
@@ -144,15 +205,23 @@ def _range_summary(graded: list, coverage: float = rangecast.COVERAGE) -> dict |
 def live_weeks(model_data: dict, start: datetime | None = None,
                end: datetime | None = None) -> dict | None:
     """The weekly band's graded Sundays, in [start, end) or all of them."""
-    graded = [(r["low"], r["high"], r["actual"], None)
+    graded = [(r["low"], r["high"], r["actual"], None, _width(r))
               for r in model_data.get("week_ranges") or []
               if (start is None or _in(r.get("ts"), start, end))
               and r.get("resolved") and not r.get("void") and "actual" in r]
     return _range_summary(graded)
 
 
+def _width(r: dict) -> float | None:
+    """A logged band's whole width in percent of the price it was drawn at."""
+    if isinstance(r.get("width_pct"), (int, float)):
+        return r["width_pct"]
+    price = r.get("price_at")
+    return (r["high"] - r["low"]) / price * 100 if price else None
+
+
 def live_ranges(model_data: dict, start: datetime, end: datetime) -> dict | None:
-    graded = [(r["low"], r["high"], r["actual"], r.get("trend"))
+    graded = [(r["low"], r["high"], r["actual"], r.get("trend"), _width(r))
               for r in model_data.get("ranges") or []
               if _in(r.get("ts"), start, end) and r.get("resolved")
               and not r.get("void") and "actual" in r]
@@ -187,8 +256,29 @@ def replay_ranges(history: list, start: datetime | None = None,
             continue
         after, status = predictor._outcome_price(timeline, t, rng["hours"])
         if status == "ok":
-            graded.append((rng["low"], rng["high"], after, rng.get("trend")))
+            graded.append((rng["low"], rng["high"], after, rng.get("trend"),
+                           (rng["high"] - rng["low"]) / rng["price"] * 100))
     return _range_summary(graded)
+
+
+def sides_fitted_to(fitted_to: str = rangecast.TREND_SIDES_FITTED_TO) -> datetime:
+    """The first moment after the history TREND_SIDES was fitted on (Bangkok)."""
+    day = datetime.strptime(fitted_to, "%Y-%m-%d") + timedelta(days=1)
+    return BANGKOK_TZ.localize(day)
+
+
+def replay_out_of_sample(history: list, end: datetime,
+                         fitted_to: str = rangecast.TREND_SIDES_FITTED_TO) -> dict:
+    """The shipped band replayed only on evenings the trend sides never saw:
+    from the day after they were fitted to the end of the report's month.
+
+    {"since", "summary"}; summary is None while there are no such evenings.
+    The whole-history row is partly in-sample, so this is the row that says
+    whether the sides still hold on data they were not fitted to.
+    """
+    since = sides_fitted_to(fitted_to)
+    summary = replay_ranges(history, since, end) if end > since else None
+    return {"since": since.isoformat(), "fitted_to": fitted_to, "summary": summary}
 
 
 def fit_sides(history: list, hours: int = rangecast.HORIZON_HOURS) -> dict:
@@ -214,10 +304,26 @@ def sides_drift(fitted: dict, shipped: dict = rangecast.TREND_SIDES) -> float | 
 
 
 def bench_direction(history: list) -> dict:
-    """Walk-forward pooled result of the current model, per horizon."""
+    """Walk-forward pooled result of the current model, per horizon, with the
+    always-UP baseline on the same windows, its 95% interval and verdict.
+
+    backtest.py's own "baseline" is each block's hindsight best constant guess;
+    it stays in the row for reference, but the verdict here is against
+    always-UP, the baseline the live record is judged on too.
+    """
     with contextlib.redirect_stdout(io.StringIO()):
         result = backtest.evaluate(history)
-    return {h: r["pooled"] for h, r in result.items() if r["pooled"]}
+    out = {}
+    for h, r in result.items():
+        if not r["pooled"]:
+            continue
+        row = dict(r["pooled"])
+        folds = r["folds"]
+        weight = sum(f["n_eff"] for f in folds)
+        row["always_up"] = (sum(f["up_rate"] * f["n_eff"] for f in folds) / weight
+                            if weight else None)
+        out[h] = judge(row)
+    return out
 
 
 def build(history: list | None, model_data: dict | None,
@@ -236,6 +342,7 @@ def build(history: list | None, model_data: dict | None,
         report["bench_direction"] = bench_direction(history)
         report["replay_month"] = replay_ranges(history, start, end)
         report["replay_all"] = replay_ranges(history)
+        report["replay_oos"] = replay_out_of_sample(history, end)
         fitted = fit_sides(history)
         report["fitted_sides"] = fitted
         report["shipped_sides"] = rangecast.TREND_SIDES
@@ -254,15 +361,34 @@ def _noise(n: int, p: float = rangecast.COVERAGE) -> float:
     return 2 * math.sqrt(p * (1 - p) / n) * 100 if n else 0.0
 
 
-def _range_row(label: str, s: dict | None) -> str:
+def _width_cell(s: dict) -> str:
+    w = s.get("mean_width")
+    return f"{w:.2f}%" if w is not None else "–"
+
+
+def _range_row(label: str, s: dict | None, min_n: int | None = None) -> str:
+    """One row of the range table. Below min_n evenings (default: MIN_LIVE_RANGE
+    for live rows, none for replays) the row gets no verdict."""
     if not s:
-        return f"| {label} | – | – | – | – | no graded evenings |"
-    if label.startswith("live") and s["n"] < MIN_LIVE_RANGE:
-        return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
-                f"{_pct(s['above'] / s['n'])} | too few evenings |")
+        return f"| {label} | – | – | – | – | – | no graded evenings |"
+    if min_n is None:
+        min_n = MIN_LIVE_RANGE if label.startswith("live") else 0
+    cells = (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
+             f"{_pct(s['above'] / s['n'])} | {_width_cell(s)} |")
+    if s["n"] < min_n:
+        return cells + " too few evenings |"
     ok = min(s["p_value"], s["p_below"], s["p_above"]) >= P
-    return (f"| {label} | {s['n']} | {_pct(s['rate'])} | {_pct(s['below'] / s['n'])} | "
-            f"{_pct(s['above'] / s['n'])} | {'✅ on target' if ok else '⚠️ off target'} |")
+    return cells + f" {'✅ on target' if ok else '⚠️ off target'} |"
+
+
+def _trend_table(by: dict, title: str) -> list:
+    out = ["", title, "",
+           "| 7-day trend | Evenings | Held | Held % | Below | Above |",
+           "|---|---|---|---|---|---|"]
+    for tr, s in by.items():
+        out.append(f"| {tr} | {s['n']} | {s['inside']} | {_pct(s['inside'] / s['n'])} | "
+                   f"{s['below']} | {s['above']} |")
+    return out
 
 
 def _range_source(report: dict) -> tuple:
@@ -277,29 +403,44 @@ def _range_source(report: dict) -> tuple:
     return live, "live"
 
 
-def _live_verdict(s: dict, tests: int) -> str:
-    """A live hit-rate counts only after a Bonferroni correction over the
-    horizons shown: three tests at p < 0.05 pass by chance one time in seven."""
-    if s["rate"] <= 0.5 or s["p_value"] >= P:
-        return "–"
-    return "✅" if s["p_value"] < P / max(1, tests) else "❔ likely chance"
+def _ci_text(s: dict) -> str:
+    ci = s.get("ci")
+    return f"{_pct(ci[0])} to {_pct(ci[1])}" if ci else "–"
+
+
+def _verdict(s: dict, horizon: str) -> str:
+    """The Edge cell: only the primary horizon is judged."""
+    if horizon != PRIMARY_HORIZON:
+        return "not judged"
+    edge = s.get("edge")
+    if edge is None:
+        return "no baseline"
+    return "✅ yes" if edge else "⚠️ no"
 
 
 def headline(report: dict) -> list:
     """Three one-line verdicts, the part worth reading if nothing else is."""
     lines = []
-    bench = report.get("bench_direction") or {}
-    live = report.get("live_direction") or {}
-    edge = [h for h, p in bench.items() if p["has_edge"]]
-    live24 = live.get("24h")
-    live_txt = (f" Live 24h calls last month: {live24['correct']}/{live24['n']} "
-                f"({_pct(live24['rate'])})." if live24 else "")
+    h = PRIMARY_HORIZON
+    bench = (report.get("bench_direction") or {}).get(h)
+    live = (report.get("live_direction") or {}).get(h)
+    live_txt = ""
+    if live:
+        live_txt = (f" Live {h} calls last month: {live['correct']}/{live['n']} "
+                    f"({_pct(live['rate'])}")
+        if live.get("ci"):
+            live_txt += f", 95% CI {_ci_text(live)}"
+        if live.get("always_up") is not None:
+            live_txt += f", always-UP {_pct(live['always_up'])}"
+        live_txt += ")."
     if bench:
+        edge = bench.get("edge", bench.get("has_edge"))
         lines.append("**Direction:** " + (
-            f"the bench shows an edge at {', '.join(edge)}." if edge
-            else "still a coin flip, no horizon beats the baseline in the walk-forward bench.")
+            f"the {h} calls beat always-UP in the walk-forward bench." if edge
+            else f"still a coin flip, the {h} calls do not beat always-UP "
+                 f"in the walk-forward bench.")
             + live_txt)
-    elif live24:
+    elif live:
         lines.append("**Direction:**" + live_txt)
     rng, src = _range_source(report)
     if rng:
@@ -364,36 +505,49 @@ def format_report(report: dict) -> str:
     out = [f"# Gold Monitor accuracy, {report['month']}", ""]
     out += [f"- {line}" for line in headline(report)]
 
-    out += ["", "## Direction (UP/DOWN calls)", "",
-            "| Source | Horizon | Calls (bench: windows) | Hit rate | Baseline | p-value | Edge |",
+    out += ["", "## Direction (UP/DOWN calls, experimental)", "",
+            f"Judged on {PRIMARY_HORIZON} only, the same way for live and bench: "
+            "edge means the whole 95% interval of the hit rate sits above "
+            "always guessing UP on the same windows.", "",
+            "| Source | Horizon | Calls (bench: windows) | Hit rate | 95% CI | Always-UP | Edge |",
             "|---|---|---|---|---|---|---|"]
+
+    def _base(s):
+        return _pct(s["always_up"]) if s.get("always_up") is not None else "–"
+
+    def _order(items):
+        return sorted(items, key=lambda kv: kv[0] != PRIMARY_HORIZON)
+
     live = report.get("live_direction") or {}
-    for h, s in live.items():
-        out.append(f"| live, this month | {h} | {s['n']} | {_pct(s['rate'])} | 50.0% | "
-                   f"{s['p_value']:.3f} | {_live_verdict(s, len(live))} |")
-    for h, p in (report.get("bench_direction") or {}).items():
+    for h, s in _order(live.items()):
+        out.append(f"| live, this month | {h} | {s['n']} | {_pct(s['rate'])} | "
+                   f"{_ci_text(s)} | {_base(s)} | {_verdict(s, h)} |")
+    for h, p in _order((report.get("bench_direction") or {}).items()):
         out.append(f"| bench, walk-forward | {h} | {p['n_eff']} | {_pct(p['accuracy'])} | "
-                   f"{_pct(p['baseline'])} | {p['p_value']:.3f} | "
-                   f"{'✅ yes' if p['has_edge'] else '⚠️ no'} |")
+                   f"{_ci_text(p)} | {_base(p)} | {_verdict(p, h)} |")
     if report.get("live_direction") is None:
         out.append("| live | – | – | – | – | – | no access to the bot's logs |")
 
     out += ["", "## 24h range (80% target)", "",
-            "| Source | Evenings | Held | Missed below | Missed above | Verdict |",
-            "|---|---|---|---|---|---|"]
+            "| Source | Evenings | Held | Missed below | Missed above | Mean width | Verdict |",
+            "|---|---|---|---|---|---|---|"]
     if "live_range" in report:
         out.append(_range_row("live, this month", report["live_range"]))
     if "replay_month" in report:
         out.append(_range_row("replay, this month", report["replay_month"]))
         out.append(_range_row("replay, whole history", report["replay_all"]))
+    oos = report.get("replay_oos")
+    if oos:
+        out.append(_range_row(f"replay, out of sample (after {oos['fitted_to']})",
+                              oos["summary"], MIN_LIVE_RANGE))
 
     src_range, src_label = _range_source(report)
     by = (src_range or {}).get("by_trend")
     if by:
-        out += ["", f"By 7-day trend ({src_label}):", "",
-                "| 7-day trend | Evenings | Held | Below | Above |", "|---|---|---|---|---|"]
-        for tr, s in by.items():
-            out.append(f"| {tr} | {s['n']} | {s['inside']} | {s['below']} | {s['above']} |")
+        out += _trend_table(by, f"By 7-day trend ({src_label}):")
+    live_range = report.get("live_range")
+    if src_label != "live" and live_range and live_range.get("by_trend"):
+        out += _trend_table(live_range["by_trend"], "By 7-day trend (live, this month):")
 
     out += _long_range_section(report)
 
@@ -404,8 +558,11 @@ def format_report(report: dict) -> str:
             ship = report["shipped_sides"].get(tr)
             out.append(f"| {tr} | {ship} | {fit} |")
         if (report.get("sides_drift") or 0) >= SIDES_DRIFT:
+            end = _when((report.get("history") or {}).get("end"))
+            fitted_to = (f"\nTREND_SIDES_FITTED_TO = "
+                         f"{end.astimezone(BANGKOK_TZ).strftime('%Y-%m-%d')!r}" if end else "")
             out += ["", "To refit, paste into `rangecast.py`:", "",
-                    f"```python\nTREND_SIDES = {report['fitted_sides']!r}\n```"]
+                    f"```python\nTREND_SIDES = {report['fitted_sides']!r}{fitted_to}\n```"]
 
     info = report.get("history") or {}
     out += ["", "---", "",
@@ -415,7 +572,10 @@ def format_report(report: dict) -> str:
             "from Yahoo hourly gold (COMEX futures in baht)"
             + (f", {info.get('start', '?')[:10]} to {info.get('end', '?')[:10]}" if info else "")
             + ". The whole-history replay is partly in-sample: the shipped trend sides "
-            "were fitted on that data. Calibrated means held, below and above "
+            "were fitted on that data. The out-of-sample row replays only the "
+            "evenings after they were fitted, from the first one to the end of "
+            "this month. Mean width is the whole band in percent of the price. "
+            "Calibrated means held, below and above "
             f"all pass two-sided tests at p ≥ {P}."]
     return "\n".join(out)
 

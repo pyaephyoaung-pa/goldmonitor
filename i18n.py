@@ -363,6 +363,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "my": "🤖 ML Predictions:",
         "th": "🤖 การพยากรณ์ ML:",
     },
+    # Every UP/DOWN call carries this. The walk-forward bench (backtest.py)
+    # has never found a horizon that beats the baseline, and a daily gate
+    # passing on 30 days of data is not proof, so the label stays even then.
+    "predict.experimental": {
+        "en": "🧪 experimental, no proven edge",
+        "my": "🧪 စမ်းသပ်ဆဲ၊ သက်သေပြနိုင်သော edge မရှိသေး",
+        "th": "🧪 ทดลอง ยังไม่มี edge ที่พิสูจน์ได้",
+    },
     "predict.ml_hidden": {
         "en": "ℹ️ ML forecasts are hidden until a model beats a coin-flip on data it has not seen",
         "my": "ℹ️ မမြင်ဖူးသော data ပေါ်တွင် coin-flip ထက် သာသည့် model မရှိမချင်း ML ခန့်မှန်းချက်များကို မပြပါ",

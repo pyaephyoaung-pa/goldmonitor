@@ -124,3 +124,45 @@ def test_no_models_no_tomorrow_line(monkeypatch):
     got = _evening_with(monkeypatch, no_models)
     for chat in ("owner", "alice"):
         assert "Tomorrow" not in got[chat], got[chat]
+
+
+# ── Every direction call is labelled experimental ───────────────
+#
+# The November report: no horizon beat the baseline in the two-year
+# walk-forward bench, and the live hit-rates were within chance. The calls stay
+# visible to the owner (and to everyone once a daily gate passes), but never
+# without saying they are unproven.
+
+LABEL = "🧪 experimental, no proven edge"
+
+
+def test_the_ml_section_carries_the_label():
+    msg = predictor.format_prediction_message(NO_EDGE, "en", show_ml=True)
+    lines = msg.splitlines()
+    header = next(i for i, line in enumerate(lines) if "ML Predictions" in line)
+    assert LABEL in lines[header + 1]
+
+
+def test_the_label_stays_even_when_a_daily_gate_passes():
+    msg = predictor.format_prediction_message(WITH_EDGE, "en")
+    assert f"lean BULLISH · {LABEL}" in msg
+
+
+def test_a_no_edge_outlook_is_not_labelled_twice():
+    msg = predictor.format_prediction_message(NO_EDGE, "en", show_ml=True)
+    outlook = next(line for line in msg.splitlines() if line.startswith("💡"))
+    assert LABEL not in outlook
+
+
+def test_the_label_is_in_every_language():
+    import i18n
+    for lang in i18n.LANGUAGES:
+        assert predictor.experimental_label(lang).startswith("🧪")
+    assert predictor.experimental_label("my") != predictor.experimental_label("en")
+
+
+def test_the_evening_tomorrow_line_carries_the_label(monkeypatch):
+    got = _evening_with(monkeypatch, WITH_EDGE,
+                        langs={"owner": "en", "alice": "my", "bob": "en"})
+    assert f"lean BULLISH · {LABEL}" in got["bob"]
+    assert predictor.experimental_label("my") in got["alice"]

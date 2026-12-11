@@ -1311,6 +1311,29 @@ def ml_visible(prediction: dict, show_ml: bool) -> bool:
     return show_ml or prediction.get("ml_has_edge") is True
 
 
+# Outlook keys that state a direction. "ta.no_edge" says the calls are noise,
+# so it needs no label of its own.
+DIRECTIONAL_OUTLOOKS = ("ta.bullish", "ta.bearish", "ta.mixed")
+
+
+def experimental_label(lang: str | None = None) -> str:
+    """The tag every UP/DOWN call is shown with, wherever it is shown.
+
+    Kept even when a model passes the daily edge gate: that gate sees about 30
+    days, and the two-year walk-forward bench has found no horizon that beats
+    the baseline (monthly_report.py). Until the bench says otherwise, a call
+    is an experiment, and the message says so next to it.
+    """
+    return i18n.t("predict.experimental", lang)
+
+
+def label_outlook(text: str, key: str | None, lang: str | None = None) -> str:
+    """`text` with the experimental tag appended if `key` states a direction."""
+    if key in DIRECTIONAL_OUTLOOKS:
+        return f"{text} · {experimental_label(lang)}"
+    return text
+
+
 def format_prediction_message(prediction: dict, lang: str | None = None,
                               show_ml: bool = False) -> str:
     """Format prediction results into a Telegram-friendly message.
@@ -1424,6 +1447,7 @@ def format_prediction_message(prediction: dict, lang: str | None = None,
     if show and prediction.get("predictions"):
         lines.append("")
         lines.append(i18n.t("predict.ml_header", lang))
+        lines.append(f"  {experimental_label(lang)}")
         for horizon, pred in sorted(prediction["predictions"].items()):
             if "direction" in pred:
                 arrow = "🟢" if pred["direction"] == "UP" else "🔴"
@@ -1461,7 +1485,9 @@ def format_prediction_message(prediction: dict, lang: str | None = None,
     # Final Outlook
     lines.append("━━━━━━━━━━━━━━━")
     if show and prediction.get("combined_outlook"):
-        lines.append(f"💡 {prediction['combined_outlook']}")
+        outlook = label_outlook(prediction["combined_outlook"],
+                                prediction.get("combined_outlook_key"), lang)
+        lines.append(f"💡 {outlook}")
     if prediction.get("ta_outlook"):
         lines.append(f"📋 {prediction['ta_outlook']}")
 
