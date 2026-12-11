@@ -800,7 +800,8 @@ def main():
             if owner or ml_edge:
                 if outlook_key:
                     extras += i18n.t("monitor.outlook", lang,
-                                     outlook=i18n.t(outlook_key, lang))
+                                     outlook=predictor.label_outlook(
+                                         i18n.t(outlook_key, lang), outlook_key, lang))
                 if hit_parts:
                     extras += i18n.t("monitor.hit_rate", lang,
                                      parts=" | ".join(hit_parts))

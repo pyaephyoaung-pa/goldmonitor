@@ -72,6 +72,10 @@ MIN_TREND = 100
 # 81.2% (9.0% below, 9.8% above) and beat the centred one at p = 0.002.
 # Re-run Actions -> Backtest now and then and paste its new line here.
 TREND_SIDES = {"up": (-1.268, 1.62), "side": (-1.08, 1.093), "down": (-1.455, 1.498)}
+# The last day of the history TREND_SIDES was fitted on (Bangkok). Evenings
+# after it are out of sample for the sides; monthly_report.py replays them on
+# a row of their own. Change it together with TREND_SIDES on every refit.
+TREND_SIDES_FITTED_TO = "2026-11-30"
 # What the bot shows: None for the centred band, or the sides above.
 BOT_TREND = TREND_SIDES
 
@@ -270,8 +274,12 @@ def record(model_data: dict, rng: dict | None, now_iso: str) -> bool:
     if not rng or rng.get("closed"):
         return False
     log = model_data.setdefault("ranges", [])
+    # width_pct: the whole band in percent of the price, so the record shows
+    # how wide a band was needed to hold, not only whether it held.
+    width = (rng["high"] - rng["low"]) / rng["price"] * 100 if rng["price"] else None
     log.append({"ts": now_iso, "hours": rng["hours"], "price_at": rng["price"],
                 "low": rng["low"], "high": rng["high"],
+                "width_pct": None if width is None else round(width, 3),
                 "coverage": rng["coverage"], "resolved": False})
     if rng.get("trend"):
         log[-1]["trend"] = rng["trend"]
@@ -312,18 +320,50 @@ def resolve(model_data: dict, history: list) -> bool:
             continue
         r["actual"] = after
         r["inside"] = r["low"] <= after <= r["high"]
+        # Which side a miss fell on: a trend band that keeps missing on one
+        # side is leaning the wrong way, and "held" alone cannot show that.
+        r["miss"] = "below" if after < r["low"] else "above" if after > r["high"] else None
     return changed
 
 
+def miss_side(r: dict) -> str | None:
+    """"below", "above" or None for a graded range, also one graded before
+    the record kept "miss"."""
+    if r.get("miss") in ("below", "above"):
+        return r["miss"]
+    after = r.get("actual")
+    if after is None:
+        return None
+    return "below" if after < r["low"] else "above" if after > r["high"] else None
+
+
 def track(model_data: dict) -> dict | None:
-    """{"n", "inside", "rate"} over graded ranges, or None below MIN_TRACK."""
+    """The graded record, or None below MIN_TRACK.
+
+    {"n", "inside", "rate", "below", "above", "mean_width", "by_trend"}: rate
+    in whole percent, mean_width the average whole band in percent (None if
+    no graded range stored it), by_trend {trend: {"n", "inside", "rate"}} with
+    "centred" for evenings the band could not tell the trend.
+    """
     graded = [r for r in model_data.get("ranges") or []
               if r.get("resolved") and not r.get("void") and "inside" in r]
     if len(graded) < MIN_TRACK:
         return None
     inside = sum(1 for r in graded if r["inside"])
+    sides = [miss_side(r) for r in graded]
+    widths = [r["width_pct"] for r in graded if isinstance(r.get("width_pct"), (int, float))]
+    by_trend = {}
+    for r in graded:
+        s = by_trend.setdefault(r.get("trend") or "centred", {"n": 0, "inside": 0})
+        s["n"] += 1
+        s["inside"] += bool(r["inside"])
+    for s in by_trend.values():
+        s["rate"] = round(s["inside"] / s["n"] * 100)
     return {"n": len(graded), "inside": inside,
-            "rate": round(inside / len(graded) * 100)}
+            "rate": round(inside / len(graded) * 100),
+            "below": sides.count("below"), "above": sides.count("above"),
+            "mean_width": round(sum(widths) / len(widths), 2) if widths else None,
+            "by_trend": by_trend}
 
 
 def format_block(rng: dict | None, record_: dict | None, lang: str | None = None) -> str:

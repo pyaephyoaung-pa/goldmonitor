@@ -620,7 +620,11 @@ def trend_comparison(history: list, hour: int = RANGE_HOUR,
             lo, hi = rangecast.sides(same, coverage)
             fitted[tr] = (round(lo, 3), round(hi, 3))
     out = {"n": len(evenings), "target": coverage, "variants": {}, "by_trend": {},
-           "moves": trend_moves(rows, hours), "fitted": fitted}
+           "moves": trend_moves(rows, hours), "fitted": fitted,
+           # The last day of the data the sides were fitted on, for
+           # rangecast.TREND_SIDES_FITTED_TO (the monthly report's
+           # out-of-sample row starts the day after it).
+           "fitted_to": times[-1].astimezone(BANGKOK_TZ).strftime("%Y-%m-%d")}
     tail = (1 - coverage) / 2
     for name in TREND_VARIANTS:
         s = summary(name, evenings)
@@ -693,7 +697,8 @@ def format_trend(cmp: dict | None) -> str:
               "the evenings, and a band ships only at p < 0.025 (two candidates). "
               "Trend is the 7-day change in sigma units: up ≥ +0.5, down ≤ −0.5.",
               "", "Sides fitted on the whole history, for `rangecast.TREND_SIDES`:", "",
-              f"```python\nTREND_SIDES = {cmp.get('fitted')!r}\n```"]
+              f"```python\nTREND_SIDES = {cmp.get('fitted')!r}\n"
+              f"TREND_SIDES_FITTED_TO = {cmp.get('fitted_to')!r}\n```"]
     return "\n".join(lines)
 
 

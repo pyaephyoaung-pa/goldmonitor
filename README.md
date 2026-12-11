@@ -327,7 +327,8 @@ all earlier history, and also prints how far gold actually went in the next
 24h in each trend. On two years of gold (743 evenings) the all-history band held 81.2% (9.0%
 missed below, 9.8% above) and beat the centred band at p = 0.002, while the
 30-day one failed, so the bot uses fixed sides fitted on those two years
-(`rangecast.TREND_SIDES`; the backtest prints a fresh line to paste). The
+(`rangecast.TREND_SIDES` and `TREND_SIDES_FITTED_TO`; the backtest prints
+fresh lines to paste). The
 centred band held 82.2% overall but in uptrends broke out above 14.9% of the
 time. On a random walk the trend band correctly loses.
 
@@ -390,8 +391,14 @@ reaches, and whether the baht side is there.
 and puts a one-page summary in the run's summary and its `monthly-report`
 artifact: the bot's live UP/DOWN hit-rate and range record (from the Gist),
 the walk-forward direction bench on two years of Yahoo gold, the shipped range
-band replayed on the month with misses split below and above, and whether the
-trend sides have drifted enough (0.15 sigma) to refit. One month holds about 22
+band replayed on the month with misses split below and above and its mean
+width, an out-of-sample replay of only the evenings after the trend sides were
+fitted (`rangecast.TREND_SIDES_FITTED_TO`), and whether the trend sides have
+drifted enough (0.15 sigma) to refit. Direction is judged on one primary
+horizon (24h) for live and bench alike: the hit rate with its 95% Wilson
+interval against always guessing UP on the same windows, an edge only when the
+whole interval clears it. Every UP/DOWN call the bot shows is labelled
+"🧪 experimental, no proven edge". One month holds about 22
 evenings, so its range rate moves ±17 points by chance; the 2-year row is the
 one to judge the band on. It also lists the 1-week to 6-month ranges' replay
 (dollar and baht) and the weekly live record. Run it by hand with a `YYYY-MM` for any other month.
