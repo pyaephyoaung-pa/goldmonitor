@@ -49,6 +49,7 @@ import events
 import goldapi
 import predictor
 import rangecast
+import tradeplan
 
 BANGKOK_TZ = pytz.timezone("Asia/Bangkok")
 
@@ -108,8 +109,12 @@ def _row(t: datetime, usd_oz: float, thb_rate: float) -> dict:
     }
 
 
-def hourly_grid(gold: dict, fx: dict, macro: dict | None = None) -> list:
+def hourly_grid(gold: dict, fx: dict, macro: dict | None = None,
+                extremes: dict | None = None) -> list:
     """Rows on a gap-free hourly grid from {utc_hour: price} maps.
+
+    `extremes` {utc_hour: (high, low)} adds "usd_high" / "usd_low" to the
+    hours that have them, for replaying stops and targets.
 
     The bot stores a point every hour, weekends included, repeating the last
     price while the market is shut. Feeds only have trading hours, so the
@@ -130,6 +135,8 @@ def hourly_grid(gold: dict, fx: dict, macro: dict | None = None) -> list:
             last[key] = series.get(t, last[key])
         if usd is not None and rate is not None:
             row = _row(t, usd, rate)
+            if extremes and t in extremes:
+                row["usd_high"], row["usd_low"] = extremes[t]
             for key, value in last.items():
                 if value is not None:
                     row[key] = round(value, 4)
@@ -138,7 +145,9 @@ def hourly_grid(gold: dict, fx: dict, macro: dict | None = None) -> list:
     return rows
 
 
-def _yahoo_hourly(symbol: str, days: int) -> dict:
+def _yahoo_hourly(symbol: str, days: int, extremes: dict | None = None) -> dict:
+    """{utc_hour: close}. Pass a dict as `extremes` to have it filled with
+    {utc_hour: (high, low)} from the same request."""
     import requests
 
     r = requests.get(
@@ -149,12 +158,18 @@ def _yahoo_hourly(symbol: str, days: int) -> dict:
     )
     r.raise_for_status()
     result = r.json()["chart"]["result"][0]
+    quote = result["indicators"]["quote"][0]
+    closes = quote["close"]
+    highs = quote.get("high") or [None] * len(closes)
+    lows = quote.get("low") or [None] * len(closes)
     out = {}
-    for ts, close in zip(result["timestamp"], result["indicators"]["quote"][0]["close"]):
+    for ts, close, high, low in zip(result["timestamp"], closes, highs, lows):
         if close is None:
             continue
         t = datetime.fromtimestamp(ts, tz=timezone.utc).replace(minute=0, second=0)
         out[t] = float(close)
+        if extremes is not None and high is not None and low is not None:
+            extremes[t] = (round(max(high, close), 2), round(min(low, close), 2))
     return out
 
 
@@ -174,8 +189,11 @@ def fetch_yahoo(days: int = 730) -> list:
         except Exception as e:  # noqa: BLE001 — a missing driver skips its candidates
             print(f"[backtest] {symbol} unavailable ({e}); macro candidates will be skipped",
                   file=sys.stderr)
-            return hourly_grid(_yahoo_hourly("GC=F", days), _yahoo_hourly("THB=X", days))
-    return hourly_grid(_yahoo_hourly("GC=F", days), _yahoo_hourly("THB=X", days), macro)
+            macro = None
+            break
+    extremes = {}
+    gold = _yahoo_hourly("GC=F", days, extremes)
+    return hourly_grid(gold, _yahoo_hourly("THB=X", days), macro, extremes)
 
 
 def synthetic(n: int, seed: int = 0, seasonal: float = 0.0,
@@ -702,6 +720,159 @@ def format_trend(cmp: dict | None) -> str:
     return "\n".join(lines)
 
 
+# ── Long / Short plans ──────────────────────────────────────────
+#
+# tradeplan.py's levels, replayed. Two questions:
+#
+#   rates  entering at EVERY open hour, how often does each side reach its
+#          target before its stop? This is what /signal quotes. Neighbouring
+#          hours share most of their outcome, so n overstates the evidence.
+#   rules  does any way of choosing the side make money? One trade at a time,
+#          the next entered only after the last has closed, so the trades are
+#          separate bets and a t-test on their average R means something.
+#
+# A rule counts as an edge only if its average R is above zero at p < 0.05
+# divided by the number of rows, is positive in BOTH halves of the history,
+# and beats simply being long: gold rose through this window, and a rule that
+# is mostly long collects that without knowing anything.
+
+PLAN_SPREAD = 0.30   # dollars per ounce, charged once per trade
+PLAN_TARGETS = ("tp1", "tp2")
+
+
+def _plan_rules() -> dict:
+    """{name: (trend, TA reading) -> "long", "short" or None (stay out)}."""
+    low, high = ("OVERSOLD", "DIPPING"), ("OVERBOUGHT", "RISING")
+    return {
+        "always long": lambda tr, rd: "long",
+        "always short": lambda tr, rd: "short",
+        "with 7-day trend": lambda tr, rd: {"up": "long", "down": "short"}.get(tr),
+        "against 7-day trend": lambda tr, rd: {"up": "short", "down": "long"}.get(tr),
+        "buy dips, sell rises (TA)": lambda tr, rd: (
+            "long" if rd in low else "short" if rd in high else None),
+        "follow the move (TA)": lambda tr, rd: (
+            "short" if rd in low else "long" if rd in high else None),
+    }
+
+
+def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
+    """{"rates": {side: {target: ...}}, "rules": {name: {target: ...}}}."""
+    rows = [h for h in predictor.priced_points(history)
+            if h.get("usd_oz") and (t := predictor._entry_time(h)) is not None
+            and t.tzinfo is not None]
+    rows.sort(key=predictor._entry_time)
+    pts = tradeplan.usd_rows(rows)
+    if len(pts) != len(rows) or len(pts) <= rangecast.TREND_LOOKBACK:
+        return None
+    bars = [(t, p, h.get("usd_high", p), h.get("usd_low", p))
+            for (t, p), h in zip(pts, rows)]
+    sigmas = rangecast.ewma_sigmas(pts)
+    trends = rangecast.trends(pts, sigmas)
+    opens = [i for i, (t, _) in enumerate(pts)
+             if sigmas[i] and trends[i] is not None and goldapi.market_should_be_open(t)]
+    if not opens:
+        return None
+
+    # Every (origin, side, target) once; the rules below only look them up.
+    done = {}
+    for i in opens:
+        unit = tradeplan.risk_unit(pts[i][1], sigmas[i])
+        for side in tradeplan.SIDES:
+            lv = tradeplan.levels(side, pts[i][1], unit)
+            for target in PLAN_TARGETS:
+                res = tradeplan.replay(bars, i, lv, target)
+                if res:
+                    done[i, side, target] = (res[0], res[1] - spread / lv["risk"], res[2])
+
+    def summary(results: list) -> dict:
+        n = len(results)
+        rs = [r for _, r, _ in results]
+        mean = sum(rs) / n
+        sd = math.sqrt(sum((r - mean) ** 2 for r in rs) / (n - 1)) if n > 1 else 0.0
+        se = sd / math.sqrt(n)
+        count = {k: sum(o == k for o, _, _ in results) for k in ("tp", "sl", "time")}
+        half = n // 2
+        return {"n": n, **count, "mean_r": mean,
+                "p_value": 0.5 * math.erfc(mean / se / math.sqrt(2)) if se else 1.0,
+                "halves": [sum(rs[:half]) / half if half else 0.0,
+                           sum(rs[half:]) / (n - half)]}
+
+    out = {"start": pts[opens[0]][0].strftime("%Y-%m-%d"),
+           "end": pts[-1][0].strftime("%Y-%m-%d"), "spread": spread,
+           "rates": {}, "rules": {}}
+    for side in tradeplan.SIDES:
+        for target in PLAN_TARGETS:
+            res = [done[i, side, target] for i in opens if (i, side, target) in done]
+            if res:
+                out["rates"].setdefault(side, {})[target] = summary(res)
+
+    readings = {}
+
+    def reading(i: int):
+        if i not in readings:
+            window = rows[max(0, i - FEATURE_WINDOW + 1):i + 1]
+            readings[i] = predictor.analyze(window).get("overall_signal")
+        return readings[i]
+
+    for name, choose in _plan_rules().items():
+        for target in PLAN_TARGETS:
+            trades, free_at = [], -1
+            for i in opens:
+                if i < free_at:
+                    continue
+                side = choose(trends[i], reading(i) if "(TA)" in name else None)
+                res = done.get((i, side, target)) if side else None
+                if res:
+                    trades.append(res)
+                    free_at = res[2]
+            if trades:
+                out["rules"].setdefault(name, {})[target] = summary(trades)
+    tests = sum(len(r) for r in out["rules"].values())
+    out["strict_p"] = predictor.EDGE_P_VALUE / max(1, tests)
+    held = out["rules"].get("always long", {})
+    for name, by in out["rules"].items():
+        for target, s in by.items():
+            s["edge"] = (s["p_value"] < out["strict_p"] and min(s["halves"]) > 0
+                         and (name == "always long" or target not in held
+                              or s["mean_r"] > held[target]["mean_r"]))
+    return out
+
+
+def format_plans(res: dict | None) -> str:
+    if not res:
+        return "\n## Long / Short plans\n\nNot enough history to replay them."
+    label = {t: f"{t.upper()} ({r:g}R)" for t, r in zip(PLAN_TARGETS, tradeplan.TP_R)}
+    lines = ["", "## Long / Short plans", "",
+             f"{res['start']} to {res['end']}. Stop {tradeplan.SL_UNITS:g} trading-day "
+             f"sigma from the entry, ${res['spread']:.2f}/oz cost per trade, closed at "
+             f"the market after {tradeplan.MAX_HOLD_HOURS // 24} days.", "",
+             "Entering at every open hour (overlapping, so n overstates the evidence):", "",
+             "| Side | Target | Entries | Target first | Stop first | Neither | Average R |",
+             "|---|---|---|---|---|---|---|"]
+    for side, by in res["rates"].items():
+        for target, s in by.items():
+            lines.append(f"| {side} | {label[target]} | {s['n']} | {_pct(s['tp'] / s['n'])} | "
+                         f"{_pct(s['sl'] / s['n'])} | {_pct(s['time'] / s['n'])} | "
+                         f"{s['mean_r']:+.3f} |")
+    lines += ["", "Choosing the side by a rule, one trade at a time:", "",
+              "| Rule | Target | Trades | Won | Average R | First half | Second half | "
+              "p-value | Edge |", "|---|---|---|---|---|---|---|---|---|"]
+    for name, by in res["rules"].items():
+        for target, s in by.items():
+            lines.append(f"| {name} | {label[target]} | {s['n']} | {_pct(s['tp'] / s['n'])} | "
+                         f"{s['mean_r']:+.3f} | {s['halves'][0]:+.3f} | {s['halves'][1]:+.3f} | "
+                         f"{s['p_value']:.3f} | {'✅ yes' if s['edge'] else '⚠️ no'} |")
+    rates = {side: {t: [round(s[k] / s["n"] * 100) for k in ("tp", "sl")]
+                    for t, s in by.items()} for side, by in res["rates"].items()}
+    lines += ["", f"An edge needs p < {res['strict_p']:.4f} (0.05 over the rows of this "
+              "table), a positive average in both halves, and more than simply being long. "
+              "An hour that touches both levels counts as the stop.",
+              "", "For `tradeplan.BACKTEST` (target first, stop first, in percent):", "",
+              f"```python\nBACKTEST = {{\"from\": {res['start']!r}, \"to\": {res['end']!r},\n"
+              f"            \"rates\": {rates!r}}}\n```"]
+    return "\n".join(lines)
+
+
 # ── Output ──────────────────────────────────────────────────────
 
 def _pct(x: float) -> str:
@@ -807,6 +978,8 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--warmup", type=float, default=DEFAULT_WARMUP)
     parser.add_argument("--compare", action="store_true",
                         help="run every candidate (macro, daily) next to the current model")
+    parser.add_argument("--plans", action="store_true",
+                        help="only replay the Long / Short plans (tradeplan.py); fast")
     parser.add_argument("--only", help="with --compare, run candidates whose name contains this")
     parser.add_argument("--save", help="write the loaded history to this JSON file")
     parser.add_argument("--json", help="write raw results to this JSON file")
@@ -827,24 +1000,33 @@ def main(argv: list | None = None) -> int:
         with open(args.save, "w", encoding="utf-8") as f:
             json.dump(history, f)
 
+    if args.plans:
+        plans = plan_replay(history)
+        print(format_plans(plans))
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as f:
+                json.dump({"plans": plans}, f, indent=2)
+        return 0
+
     info = describe(history)
-    coverage = trend = None
+    coverage = trend = plans = None
     with contextlib.redirect_stdout(io.StringIO()):
         if args.compare:
             results = compare(history, args.folds, args.warmup, args.only)
             coverage = range_coverage(history)
             trend = trend_comparison(history)
+            plans = plan_replay(history)
         else:
             results = evaluate(history, folds=args.folds, warmup=args.warmup)
     if args.compare:
         print(format_comparison(info, results) + "\n" + format_range(coverage)
-              + "\n" + format_trend(trend))
+              + "\n" + format_trend(trend) + "\n" + format_plans(plans))
     else:
         print(format_report(info, results))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump({"info": info, "results": results, "range": coverage,
-                       "trend_range": trend}, f, indent=2)
+                       "trend_range": trend, "plans": plans}, f, indent=2)
     return 0
 
 
