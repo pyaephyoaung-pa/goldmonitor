@@ -104,7 +104,7 @@ class _MemStore:
         monkeypatch.setattr(storage, "_read_file",
                             lambda f, fresh=False: self.files.get(f, {} if f != storage.PRICE_HISTORY_FILE else []))
         monkeypatch.setattr(storage, "_write_file",
-                            lambda f, d: self.files.__setitem__(f, d))
+                            lambda f, d: self.files.__setitem__(f, d) or True)
 
 
 def test_level_alert_add_list_remove(monkeypatch):

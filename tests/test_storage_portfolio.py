@@ -13,6 +13,7 @@ class FakeStore:
 
     def write(self, filename, data):
         self.data[filename] = data
+        return True
 
 
 def _patch(monkeypatch):

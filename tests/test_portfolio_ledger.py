@@ -21,7 +21,7 @@ class _FakeStore:
             lambda f, fresh=False: self.data.get(
                 f, [] if f in (storage.PRICE_HISTORY_FILE, storage.BUY_LOG_FILE) else {}))
         monkeypatch.setattr(storage, "_write_file",
-                            lambda f, d: self.data.__setitem__(f, d))
+                            lambda f, d: self.data.__setitem__(f, d) or True)
 
 
 def _capture(monkeypatch):

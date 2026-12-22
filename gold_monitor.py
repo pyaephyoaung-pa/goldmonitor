@@ -63,8 +63,30 @@ def _apply_thresholds(state: dict):
 
 
 _bot_state: dict = {}
+# What _bot_state held when it was read, so a save writes only this run's
+# changes (storage.merge_bot_state).
+_bot_state_read: dict = {}
+
+
+def _adopt_bot_state(state: dict):
+    """Take `state`, just read or just stored, as this run's copy."""
+    _bot_state.clear()
+    _bot_state.update(state)
+    _bot_state_read.clear()
+    _bot_state_read.update(copy.deepcopy(state))
+
+
+def _save_bot_state() -> bool:
+    """Store what this run changed in _bot_state. True if it landed."""
+    merged = storage.merge_bot_state(_bot_state_read, _bot_state)
+    if merged is None:
+        return False
+    _adopt_bot_state(merged)
+    return True
+
+
 try:
-    _bot_state = storage.load_bot_state()
+    _adopt_bot_state(storage.load_bot_state())
     _apply_thresholds(_bot_state)
 except Exception as e:
     # Falling back to the defaults silently means the owner's /setthreshold is
@@ -139,8 +161,12 @@ def notify(msg, category: str = "alerts", owner_msg=None):
         if resp and not resp.get("ok") and resp.get("error_code") == 403:
             # Blocked the bot — unlike /unsubscribe, this one is not coming
             # back, so their prefs go too.
-            print(f"[Telegram] Removing blocked subscriber: {chat_id}")
-            storage.remove_subscriber(chat_id, drop_prefs=True)
+            # (No chat id in the log: this repo's Actions logs are public.)
+            print("[Telegram] Removing a subscriber who blocked the bot")
+            try:
+                storage.remove_subscriber(chat_id, drop_prefs=True)
+            except storage.NotSaved:
+                pass    # the next broadcast gets the same 403 and tries again
 
 
 # ── Helpers ─────────────────────────────────────────────────────
@@ -387,7 +413,8 @@ def alert_owner_on_cost_cross(thb_gram: float) -> bool:
             bot_core.send_message(
                 i18n.t(f"portfolio.cost_{side}", lang, price=fmt(thb_gram), avg=fmt(avg)),
                 TG_CHAT_ID)
-            print(f"  Cost cross: spot {side} the average cost {avg}")
+            # Not the cost itself: this repo's Actions logs are public.
+            print("  Cost cross: owner told")
         return True
     except Exception as e:
         print(f"[monitor] cost check failed: {e}")
@@ -414,8 +441,7 @@ def note_price_outage(now: datetime) -> None:
             fresh = storage.reload_bot_state()
             if fresh is None:
                 return      # nothing can be remembered, so nothing is sent
-            _bot_state.clear()
-            _bot_state.update(fresh)
+            _adopt_bot_state(fresh)
         outage = dict(_bot_state.get("price_outage") or {})
         warn = not bot_core._warned_within(outage.get("warned_at"), now, PRICE_OUTAGE_REMIND_H)
         if outage.get("since") and not warn:
@@ -424,7 +450,7 @@ def note_price_outage(now: datetime) -> None:
         if warn:
             outage.update(warned_at=now.isoformat(), told=True)
         _bot_state["price_outage"] = outage
-        if storage.save_bot_state(_bot_state) and warn and TG_CHAT_ID:
+        if _save_bot_state() and warn and TG_CHAT_ID:
             bot_core.send_message(
                 i18n.t("monitor.api_error", storage.get_user_lang(TG_CHAT_ID)), TG_CHAT_ID)
     except Exception as e:
@@ -439,7 +465,7 @@ def note_price_back(now: datetime) -> None:
     try:
         # warned_at stays, so a flapping feed does not warn on every dip.
         _bot_state["price_outage"] = {"warned_at": outage.get("warned_at")}
-        if storage.save_bot_state(_bot_state) and outage.get("told") and TG_CHAT_ID:
+        if _save_bot_state() and outage.get("told") and TG_CHAT_ID:
             lang = storage.get_user_lang(TG_CHAT_ID)
             hours = (now - datetime.fromisoformat(outage["since"])).total_seconds() / 3600
             bot_core.send_message(i18n.t(
@@ -564,8 +590,7 @@ def main():
     if storage.is_stand_in(storage.BOT_STATE_FILE):
         fresh = storage.reload_bot_state()
         if fresh is not None:
-            _bot_state.clear()
-            _bot_state.update(fresh)
+            _adopt_bot_state(fresh)
             _apply_thresholds(_bot_state)
             print("  Bot state re-read: the import-time read had failed")
 
@@ -665,7 +690,7 @@ def main():
                    price=fmt(thb_gram), usd_oz=fmt_usd(usd_oz)),
             chat_id,
         )
-        print(f"  Level alert fired: {chat_id} {alert['dir']} {alert['price']}")
+        print("  Level alert fired")
 
     # ── Multi-timeframe Analysis ────────────────────────────────
     ta = predictor.analyze(history) if len(history) >= 14 else {}
@@ -734,21 +759,35 @@ def main():
         out += headline_block(lang)
         return out
 
-    for level in DROP_LEVELS:
-        threshold = DROP_THRESHOLD * level["mult"]
-        if d >= threshold and not state.get(level["key"]):
-            def drop_msg(lang, owner=False, lv=level):
-                return i18n.t(
-                    "monitor.drop", lang, emoji=lv["emoji"],
-                    title=i18n.t(f"{lv['str']}.title", lang), when=time_str,
-                    price=fmt(thb_gram), usd_oz=fmt_usd(usd_oz),
-                    open=fmt(state["open_price"]), pct=d, level=lv["mult"],
-                    low=fmt(state["day_low"]), ta=ta_block(lang),
-                    advice=owner_advice(lang, f"{lv['str']}.advice", log_buy=True)
-                    if owner else "",
-                )
-            notify(drop_msg, owner_msg=lambda lang, f=drop_msg: f(lang, owner=True))
-            state[level["key"]] = True
+    def due_levels(levels, move, threshold):
+        """The levels `move` has newly reached, already marked as sent.
+
+        Marked and SAVED before anything goes out: the marks used to be saved
+        only at the end of the run, so a crash after the alerts sent them to
+        every subscriber again on each five-minute run until it was fixed.
+        They still go out if the save fails, since a price alert that repeats
+        beats one that never comes.
+        """
+        due = [lv for lv in levels
+               if move >= threshold * lv["mult"] and not state.get(lv["key"])]
+        for lv in due:
+            state[lv["key"]] = True
+        if due:
+            storage.save_day_state(state)
+        return due
+
+    for level in due_levels(DROP_LEVELS, d, DROP_THRESHOLD):
+        def drop_msg(lang, owner=False, lv=level):
+            return i18n.t(
+                "monitor.drop", lang, emoji=lv["emoji"],
+                title=i18n.t(f"{lv['str']}.title", lang), when=time_str,
+                price=fmt(thb_gram), usd_oz=fmt_usd(usd_oz),
+                open=fmt(state["open_price"]), pct=d, level=lv["mult"],
+                low=fmt(state["day_low"]), ta=ta_block(lang),
+                advice=owner_advice(lang, f"{lv['str']}.advice", log_buy=True)
+                if owner else "",
+            )
+        notify(drop_msg, owner_msg=lambda lang, f=drop_msg: f(lang, owner=True))
 
     # Reset drop notifications if price recovers
     if d < DROP_THRESHOLD * 0.3:
@@ -772,8 +811,9 @@ def main():
                     low=fmt(state["day_low"]), ta=ta_block(lang),
                     advice=owner_advice(lang, "gap.advice", log_buy=True) if owner else "",
                 )
-            notify(gap_msg, owner_msg=lambda lang: gap_msg(lang, owner=True))
             state["notified_gap"] = True
+            storage.save_day_state(state)       # before sending: see due_levels
+            notify(gap_msg, owner_msg=lambda lang: gap_msg(lang, owner=True))
 
     # ── Rise Alerts (5 levels, equal spacing) ──────────────────
     RISE_LEVELS = [
@@ -785,20 +825,17 @@ def main():
     ]
 
     r = rise_pct(state["open_price"], thb_gram)
-    for level in RISE_LEVELS:
-        threshold = RISE_THRESHOLD * level["mult"]
-        if r >= threshold and not state.get(level["key"]):
-            def rise_msg(lang, owner=False, lv=level):
-                return i18n.t(
-                    "monitor.rise", lang, emoji=lv["emoji"],
-                    title=i18n.t(f"{lv['str']}.title", lang), when=time_str,
-                    price=fmt(thb_gram), usd_oz=fmt_usd(usd_oz),
-                    open=fmt(state["open_price"]), pct=r, level=lv["mult"],
-                    high=fmt(state["day_high"]), ta=ta_block(lang),
-                    advice=owner_advice(lang, f"{lv['str']}.advice") if owner else "",
-                )
-            notify(rise_msg, owner_msg=lambda lang, f=rise_msg: f(lang, owner=True))
-            state[level["key"]] = True
+    for level in due_levels(RISE_LEVELS, r, RISE_THRESHOLD):
+        def rise_msg(lang, owner=False, lv=level):
+            return i18n.t(
+                "monitor.rise", lang, emoji=lv["emoji"],
+                title=i18n.t(f"{lv['str']}.title", lang), when=time_str,
+                price=fmt(thb_gram), usd_oz=fmt_usd(usd_oz),
+                open=fmt(state["open_price"]), pct=r, level=lv["mult"],
+                high=fmt(state["day_high"]), ta=ta_block(lang),
+                advice=owner_advice(lang, f"{lv['str']}.advice") if owner else "",
+            )
+        notify(rise_msg, owner_msg=lambda lang, f=rise_msg: f(lang, owner=True))
 
     # Reset rise notifications if price drops back
     if r < RISE_THRESHOLD * 0.3:
@@ -1058,7 +1095,7 @@ def main():
         headsup = announce_upcoming_events(now)
         cost = alert_owner_on_cost_cross(thb_gram)
         if headsup or cost or failover_changed:
-            storage.save_bot_state(_bot_state)
+            _save_bot_state()
     except Exception as e:
         print(f"[monitor] notices failed: {e}")
 
@@ -1080,7 +1117,7 @@ def main():
         token = bot_core.warn_owner_if_token_expiring(
             _bot_state, os.environ.get("DISPATCH_TOKEN_EXPIRES"), now)
         if feed or calendar or ranges or token:
-            storage.save_bot_state(_bot_state)
+            _save_bot_state()
     except Exception as e:
         print(f"[monitor] input checks failed: {e}")
 
@@ -1092,7 +1129,7 @@ def main():
     # monitoring check can never take down the monitor.
     try:
         if bot_core.warn_owner_if_webhook_broken(_bot_state):
-            storage.save_bot_state(_bot_state)
+            _save_bot_state()
     except Exception as e:
         print(f"[monitor] webhook health check failed: {e}")
 
