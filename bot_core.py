@@ -1072,9 +1072,7 @@ def cmd_setthreshold(chat_id: str, args: str, lang: str):
         send_message(i18n.t("threshold.range", lang), chat_id)
         return
 
-    bot_state = storage.load_bot_state()
-    bot_state["drop_threshold"] = val
-    storage.save_bot_state(bot_state)
+    storage.set_bot_setting("drop_threshold", val)
     # The monitor fires 5 equally spaced levels at 1x–5x this value, so quote
     # the real ladder rather than a "1.5x strong alert" tier that never fires.
     send_message(
@@ -1094,9 +1092,7 @@ def cmd_setrisethreshold(chat_id: str, args: str, lang: str):
         send_message(i18n.t("threshold.range", lang), chat_id)
         return
 
-    bot_state = storage.load_bot_state()
-    bot_state["rise_threshold"] = val
-    storage.save_bot_state(bot_state)
+    storage.set_bot_setting("rise_threshold", val)
     send_message(
         i18n.t("threshold.rise_ok", lang, val=val, l1=val, l2=val * 2,
                l3=val * 3, l4=val * 4, l5=val * 5),
@@ -1756,6 +1752,11 @@ COMMANDS = {**PUBLIC_COMMANDS, **OWNER_COMMANDS}
 EXTERNAL_COMMANDS = {"/price", "/chart", "/macro", "/news", "/alert",
                      "/signal", "/lot", "/long", "/short", "/trades", "/close"}
 
+# Commands that do something again if the same update is delivered twice.
+# /edit, the thresholds and the settings only set a value, so they are not here.
+ONCE_COMMANDS = {"/bought", "/sold", "/delete", "/alert", "/delalert",
+                 "/long", "/short", "/close"}
+
 
 def _parse_command(text: str) -> tuple:
     """Parse '/cmd@bot args' -> (cmd, args), with prefix-glue recovery.
@@ -1845,7 +1846,8 @@ def dispatch_update(update: dict) -> bool:
         chat_id = str(cq.get("message", {}).get("chat", {}).get("id", ""))
         if not data or not chat_id or not data.startswith("/"):
             return False
-        return dispatch_update({"message": {"text": data, "chat": {"id": chat_id}}})
+        return dispatch_update({"update_id": update.get("update_id"),
+                                "message": {"text": data, "chat": {"id": chat_id}}})
 
     msg = update.get("message", {})
     text = (msg.get("text") or "").strip()
@@ -1863,7 +1865,7 @@ def dispatch_update(update: dict) -> bool:
     # A chat this process already refused is dropped before ANY storage read —
     # otherwise the read below is exactly the cost the limiter is meant to cap.
     if not is_owner and _recently_refused(chat_id):
-        print(f"[bot] Dropped {chat_id} on '{cmd}': still rate limited "
+        print(f"[bot] Dropped '{cmd}': chat still rate limited "
               f"(no Gist read)")
         return False
 
@@ -1878,7 +1880,7 @@ def dispatch_update(update: dict) -> bool:
         verdict = storage.allow_command(chat_id, cmd in EXTERNAL_COMMANDS)
         if not verdict["allowed"]:
             _remember_refusal(chat_id, verdict["retry_after"])
-            print(f"[bot] Rate limited {chat_id} on '{cmd}' "
+            print(f"[bot] Rate limited a chat on '{cmd}' "
                   f"(retry in {verdict['retry_after']}s)")
             if verdict["notify"]:
                 send_message(
@@ -1894,13 +1896,23 @@ def dispatch_update(update: dict) -> bool:
         return False
 
     if cmd in OWNER_COMMANDS and not is_owner:
-        print(f"[bot] Owner-only command '{cmd}' from unauthorized chat: {chat_id}")
+        print(f"[bot] Owner-only command '{cmd}' from an unauthorized chat")
         send_message(i18n.t("err.owner_only", lang), chat_id)
         return False
 
-    print(f"[bot] Command: {cmd} args='{args}' chat={chat_id} lang={lang}")
+    # No chat id and no arguments: the poller runs in a PUBLIC repo's Actions,
+    # where anyone can read this, and /bought's argument is the owner's money.
+    print(f"[bot] Command: {cmd} from {'owner' if is_owner else 'user'} lang={lang}")
     try:
+        update_id = update.get("update_id")
+        if (cmd in ONCE_COMMANDS and update_id is not None
+                and not storage.claim_update(update_id)):
+            print(f"[bot] {cmd}: update already handled, ignoring the redelivery")
+            return False
         handler(chat_id, args, lang)
+    except storage.NotSaved as e:
+        print(f"[bot] {cmd}: NOT saved ({e})")
+        send_message(i18n.t("err.not_saved", lang), chat_id)
     except Exception as e:
         # The exception text is for the owner and the logs only. Anyone can
         # talk to this bot, and a requests error carries the URL that raised

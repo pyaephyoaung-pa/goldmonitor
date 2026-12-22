@@ -28,6 +28,7 @@ SUBSCRIBERS_FILE = "subscribers.json"
 LEVEL_ALERTS_FILE = "level_alerts.json"
 RATE_LIMIT_FILE = "rate_limit.json"
 TRADES_FILE = "trades.json"
+SEEN_UPDATES_FILE = "seen_updates.json"
 
 HEADERS = {
     "Authorization": f"token {GITHUB_TOKEN}",
@@ -283,6 +284,21 @@ def _write_files(file_dict: dict) -> bool:
         return False
 
 
+class NotSaved(Exception):
+    """A change the user asked for did not land in the Gist.
+
+    Raised by everything a command calls to store something, so that no
+    handler can go on to say "recorded". bot_core.dispatch_update turns it
+    into the reply.
+    """
+
+
+def _save(filename: str, data):
+    """_write_file for a user's own change: raises NotSaved if it failed."""
+    if not _write_file(filename, data):
+        raise NotSaved(filename)
+
+
 # ── Backup ──────────────────────────────────────────────────────
 #
 # Everything lives in one Gist, and nothing kept a second copy. The files the
@@ -445,7 +461,7 @@ def _get_entries() -> list:
 
 
 def _save_entries(entries: list):
-    _write_file(BUY_LOG_FILE, entries)
+    _save(BUY_LOG_FILE, entries)
 
 
 def log_buy(amount_thb: float, price_per_gram: float):
@@ -728,6 +744,57 @@ def reload_bot_state() -> dict | None:
     return state or {"update_offset": 0, "drop_threshold": 0.5}
 
 
+def set_bot_setting(key: str, value):
+    """Change one key of the bot state, on a copy read just now."""
+    state = reload_bot_state()
+    if state is None:
+        raise NotSaved(BOT_STATE_FILE)
+    state[key] = value
+    if not save_bot_state(state):
+        raise NotSaved(BOT_STATE_FILE)
+
+
+def merge_bot_state(base: dict, state: dict) -> dict | None:
+    """Save only what changed from `base` to `state`, onto a fresh copy.
+
+    A monitor run holds the state from its first second to its last. Saving
+    that copy whole undid a /setthreshold sent in between, after the bot had
+    confirmed it. Returns the state now stored, or None if it was not saved.
+    """
+    fresh = reload_bot_state()
+    if fresh is None:
+        return None
+    for key in set(base) | set(state):
+        if key not in state:
+            fresh.pop(key, None)
+        elif key not in base or base[key] != state[key]:
+            fresh[key] = state[key]
+    return fresh if save_bot_state(fresh) else None
+
+
+# ── Updates already handled ────────────────────────────────────
+#
+# Telegram delivers an update again when the webhook does not answer in time,
+# and the second delivery of a /bought used to log a second purchase.
+
+SEEN_UPDATES_KEEP = 200
+
+
+def claim_update(update_id: int) -> bool:
+    """True the first time this update is seen, False on a redelivery.
+
+    Stored BEFORE the command runs, like the poller's offset: a command lost
+    half way can be retyped, one that ran twice has to be noticed first.
+    Raises NotSaved if the claim could not be stored.
+    """
+    data = _read_file(SEEN_UPDATES_FILE)
+    ids = data.get("ids", []) if isinstance(data, dict) else []
+    if update_id in ids:
+        return False
+    _save(SEEN_UPDATES_FILE, {"ids": (ids + [update_id])[-SEEN_UPDATES_KEEP:]})
+    return True
+
+
 # ── Model Data (stored predictions + training metadata) ────────
 def load_model_data() -> dict:
     return _read_file(MODEL_DATA_FILE) or {"predictions": [], "last_trained": None}
@@ -777,7 +844,7 @@ def add_subscriber(chat_id: str) -> bool:
         return False
     subs.append(chat_id)
     prefs = data.get("prefs", {}) if isinstance(data, dict) else {}
-    _write_file(SUBSCRIBERS_FILE, {"chat_ids": subs, "prefs": prefs})
+    _save(SUBSCRIBERS_FILE, {"chat_ids": subs, "prefs": prefs})
     return True
 
 
@@ -801,7 +868,7 @@ def remove_subscriber(chat_id: str, drop_prefs: bool = False) -> bool:
     prefs = data.get("prefs", {}) if isinstance(data, dict) else {}
     if drop_prefs:
         prefs.pop(str(chat_id), None)
-    _write_file(SUBSCRIBERS_FILE, {"chat_ids": subs, "prefs": prefs})
+    _save(SUBSCRIBERS_FILE, {"chat_ids": subs, "prefs": prefs})
     return True
 
 
@@ -834,7 +901,7 @@ def set_user_pref(chat_id: str, key: str, value) -> dict:
     prefs = data.setdefault("prefs", {})
     user = prefs.setdefault(str(chat_id), {})
     user[key] = value
-    _write_file(SUBSCRIBERS_FILE, data)
+    _save(SUBSCRIBERS_FILE, data)
     return {**PREF_DEFAULTS, **user}
 
 
@@ -931,7 +998,7 @@ def add_level_alert(chat_id: str, direction: str, price: float,
         "created": datetime.now(BANGKOK_TZ).isoformat(),
     })
     alerts[str(chat_id)] = user_alerts
-    _write_file(LEVEL_ALERTS_FILE, alerts)
+    _save(LEVEL_ALERTS_FILE, alerts)
     return True
 
 
@@ -946,7 +1013,7 @@ def remove_level_alert(chat_id: str, index: int) -> dict | None:
         alerts[str(chat_id)] = user_alerts
     else:
         alerts.pop(str(chat_id), None)
-    _write_file(LEVEL_ALERTS_FILE, alerts)
+    _save(LEVEL_ALERTS_FILE, alerts)
     return removed
 
 
@@ -957,10 +1024,26 @@ def pop_triggered_alerts(thb_gram: float, usd_oz: float | None = None) -> list:
     An alert whose unit has no price this run — or that stored no target — is
     kept rather than fired, so a missing spot quote cannot empty the queue.
 
-    One-shot semantics: a triggered alert fires once and is deleted.
+    One-shot semantics: a triggered alert fires once and is deleted. If the
+    deletion cannot be saved nothing is returned, and the next run tries
+    again: firing anyway repeated the alert every five minutes.
     """
+    if not _split_alerts(get_level_alerts(), thb_gram, usd_oz)[0]:
+        return []
+    # Something fired: redo it on a fresh copy, so an /alert added while this
+    # run was working is not written over.
+    data = _read_file(LEVEL_ALERTS_FILE, fresh=True)
+    triggered, remaining = _split_alerts(
+        data if isinstance(data, dict) else {}, thb_gram, usd_oz)
+    if triggered and not _write_file(LEVEL_ALERTS_FILE, remaining):
+        print("[storage] level alerts not sent: their removal could not be saved")
+        return []
+    return triggered
+
+
+def _split_alerts(alerts: dict, thb_gram: float, usd_oz: float | None) -> tuple:
+    """([(chat_id, alert)] that `alerts` triggers now, {chat_id: the rest})."""
     current = {"thb": thb_gram, "usd": usd_oz}
-    alerts = get_level_alerts()
     triggered, remaining = [], {}
     for chat_id, user_alerts in alerts.items():
         keep = []
@@ -976,9 +1059,7 @@ def pop_triggered_alerts(thb_gram: float, usd_oz: float | None = None) -> list:
                 keep.append(a)
         if keep:
             remaining[chat_id] = keep
-    if triggered:
-        _write_file(LEVEL_ALERTS_FILE, remaining)
-    return triggered
+    return triggered, remaining
 
 
 # ── Tracked Long / Short trades (tradeplan.py) ─────────────────

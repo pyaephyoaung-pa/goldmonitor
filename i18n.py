@@ -80,6 +80,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "my": "⚠️ တစ်ခုခု မှားယွင်းသွားပါသည် — ခဏနေ ပြန်စမ်းပါ",
         "th": "⚠️ เกิดข้อผิดพลาด — ลองใหม่อีกสักครู่",
     },
+    # Not "nothing changed": a write that timed out may still have landed, and
+    # retyping /bought on that promise would log it twice.
+    "err.not_saved": {
+        "en": ("⚠️ <b>Could not confirm that it was saved.</b>\n"
+               "Check /portfolio, /alerts or /settings before trying again"),
+        "my": ("⚠️ <b>သိမ်းပြီးကြောင်း အတည်မပြုနိုင်ပါ။</b>\n"
+               "ထပ်မလုပ်ခင် /portfolio၊ /alerts သို့မဟုတ် /settings တွင် စစ်ကြည့်ပါ"),
+        "th": ("⚠️ <b>ยืนยันไม่ได้ว่าบันทึกแล้ว</b>\n"
+               "ตรวจสอบ /portfolio, /alerts หรือ /settings ก่อนลองใหม่"),
+    },
     "err.rate_limited": {
         "en": ("🐢 Slow down a moment — too many commands.\n"
                "Try again in about {minutes} min."),

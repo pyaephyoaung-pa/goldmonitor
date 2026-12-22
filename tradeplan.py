@@ -63,7 +63,7 @@ OZ_PER_LOT = 100              # XAU/USD standard contract; 0.01 lot = 1 oz
 MIN_LOT = 0.01
 
 MAX_OPEN_PER_USER = 5
-CLOSED_KEEP = 50              # closed trades kept per chat for the record
+CLOSED_KEEP = 50              # closed trades kept per chat; "totals" counts them all
 
 # What backtest.py measured (Actions -> Backtest prints the rates line). Percent
 # of entries, one per open hour, that reached the target / the stop first; the
@@ -153,7 +153,8 @@ def signal_side(reading: str | None) -> str | None:
 
 # ── Tracked trades ──────────────────────────────────────────────
 #
-# A book is {"open": [trade], "closed": [trade]} for one chat. A trade is
+# A book is {"open": [trade], "closed": [trade], "totals": record} for one chat.
+# "closed" holds the last CLOSED_KEEP; "totals" covers every trade. A trade is
 # {"side", "entry", "sl", "tp1", "tp2", "opened"}; tp2 is None when there is a
 # single target, and then tp1 closes it.
 
@@ -179,6 +180,9 @@ def close(book: dict, trade: dict, how: str, price: float, now: datetime):
     book["open"] = [t for t in book.get("open", []) if t is not trade]
     trade.update(how=how, exit=round(price, 2), closed=now.isoformat(),
                  r=round(result_r(trade, price), 2))
+    total = record(book) or {"n": 0, "won": 0, "total_r": 0.0}
+    book["totals"] = {"n": total["n"] + 1, "won": total["won"] + (trade["r"] > 0),
+                      "total_r": round(total["total_r"] + trade["r"], 2)}
     book["closed"] = (book.get("closed", []) + [trade])[-CLOSED_KEEP:]
 
 
@@ -207,7 +211,12 @@ def check(book: dict, price: float, now: datetime) -> list:
 
 
 def record(book: dict | None) -> dict | None:
-    """{"n", "won", "total_r"} over the closed trades, or None before the first."""
+    """{"n", "won", "total_r"} over every closed trade, or None before the first.
+
+    A book from before "totals" existed is counted from its closed list.
+    """
+    if (book or {}).get("totals"):
+        return dict(book["totals"])
     closed = (book or {}).get("closed") or []
     if not closed:
         return None

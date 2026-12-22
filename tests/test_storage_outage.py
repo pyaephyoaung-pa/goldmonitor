@@ -84,7 +84,11 @@ def test_a_failed_read_writes_nothing(monkeypatch, label, action):
     gh = _GitHub(monkeypatch, {storage.PRICE_HISTORY_FILE: HISTORY,
                                storage.BUY_LOG_FILE: LEDGER,
                                storage.SUBSCRIBERS_FILE: SUBS})
-    action()
+    if label == "price history":
+        action()
+    else:
+        with pytest.raises(storage.NotSaved):   # so the command cannot say "saved"
+            action()
     assert gh.patched == {}, f"{label}: a failed read went on to overwrite {list(gh.patched)}"
 
 
