@@ -750,8 +750,8 @@ def _plan_rules() -> dict:
         "against 7-day trend": lambda tr, rd: {"up": "short", "down": "long"}.get(tr),
         "buy dips, sell rises (TA)": lambda tr, rd: (
             "long" if rd in low else "short" if rd in high else None),
-        "follow the move (TA)": lambda tr, rd: (
-            "short" if rd in low else "long" if rd in high else None),
+        # What /signal shows the owner.
+        "follow the move (TA)": lambda tr, rd: tradeplan.signal_side(rd),
     }
 
 

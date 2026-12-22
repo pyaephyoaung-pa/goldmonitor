@@ -15,6 +15,7 @@ Shared logic (price fetch, formatting, Telegram send) lives in goldapi.py,
 gold_format.py and bot_core.py so it is not duplicated here.
 """
 
+import copy
 import os
 import time
 import traceback
@@ -32,6 +33,7 @@ import regime
 import goldapi
 import bot_core
 import signals
+import tradeplan
 from gold_format import fmt, fmt_target, fmt_usd, change_arrow, gold_breakdown
 
 # ── Config ──────────────────────────────────────────────────────
@@ -394,6 +396,59 @@ def alert_owner_on_cost_cross(thb_gram: float) -> bool:
 
 # ── Main Monitor ────────────────────────────────────────────────
 
+def step_trades(books: dict, history: list, reading, usd_oz: float,
+                now: datetime) -> list:
+    """Move every tracked trade on one step: [(book key, event, trade)]."""
+    out = []
+    for key, book in books.items():
+        if key != tradeplan.SIGNAL_KEY:
+            out += [(key, event, trade) for event, trade in
+                    tradeplan.check(book, usd_oz, now)]
+    # The signal's paper trades need an owner to report to.
+    if TG_CHAT_ID:
+        book = books.setdefault(tradeplan.SIGNAL_KEY, {})
+        out += [(tradeplan.SIGNAL_KEY, event, trade) for event, trade in
+                tradeplan.update_signal(book, history, reading, usd_oz, now)]
+    return out
+
+
+def watch_trades(history: list, reading, usd_oz, now: datetime):
+    """Report TP / SL hits on tracked trades, and run the signal's paper trades.
+
+    Saved BEFORE sending, like the weekly alert lines: a hit that did not land
+    in the Gist would be reported again every five minutes. A run where
+    something happened takes a fresh copy first, so a /long sent while this
+    run was working is not written over.
+    """
+    if usd_oz is None:
+        return
+    # A dry run on a copy; the real step is taken on the fresh books below.
+    if not step_trades(copy.deepcopy(storage.load_trades()), history, reading, usd_oz, now):
+        return
+    books = storage.load_trades(fresh=True)
+    happened = step_trades(books, history, reading, usd_oz, now)
+    if not happened or not storage.save_trades(books):
+        return
+    for key, event, trade in happened:
+        if key != tradeplan.SIGNAL_KEY:
+            # Asked for by that chat, like /alert: not subject to /mute.
+            bot_core.send_message(bot_core.trade_event_text(
+                event, trade, usd_oz, storage.get_user_lang(key)), key)
+            continue
+        if not storage.prefs_allow(storage.get_user_prefs(TG_CHAT_ID), "alerts", now.hour):
+            continue
+        lang = storage.get_user_lang(TG_CHAT_ID)
+        if event == "open":
+            text = i18n.t("signal.new", lang, side=i18n.t(f"trade.{trade['side']}", lang),
+                          levels=bot_core.trade_levels_text(trade, lang))
+        else:
+            text = (i18n.t("signal.tag", lang) + "\n"
+                    + bot_core.trade_event_text(event, trade, usd_oz, lang))
+        bot_core.send_message(
+            text + "\n" + bot_core.signal_record_text(books[key], lang), TG_CHAT_ID)
+    print("  Trades: " + ", ".join(f"{e} {t['side']}" for _, e, t in happened))
+
+
 def main():
     now = datetime.now(BANGKOK_TZ)
     hour = now.hour
@@ -711,6 +766,12 @@ def main():
                            longrange.break_text(s, e, p, lang))
     except Exception as e:
         print(f"[monitor] weekly alert check failed: {e}")
+
+    # ── Tracked Long / Short trades (tradeplan.py) ──────────────
+    try:
+        watch_trades(history, ta.get("overall_signal"), usd_oz, now)
+    except Exception as e:
+        print(f"[monitor] trade check failed: {e}")
 
     # ── Evening Summary (8pm BKK; window to 11:55pm absorbs Actions delays) ──
     if 20 <= hour <= 23 and not state.get("evening_sent"):

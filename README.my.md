@@ -28,6 +28,10 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 |---|---|
 | `/price` | 💰 လက်ရှိ ရွှေဈေး + quick TA + ထိုင်း ရွှေကုန်သည်အသင်း ကြေညာဈေး |
 | `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate + 📏 နောက် 24 နာရီ ဈေးအပိုင်းအခြား + 📐 ၁ ပတ်၊ ၁/၃/၆ လ ဈေးအပိုင်းအခြား + 📰 သတင်းခေါင်းစဉ် |
+| `/signal` | 🎯 Long / Short ဝင်ဈေး၊ TP1၊ TP2၊ SL (လက်ရှိ volatility အလိုက် တွက်ပေးသည်) |
+| `/long [entry [SL TP]]`, `/short …` | 📒 Trade စောင့်ကြည့်ပါ — TP1၊ TP2၊ SL ရောက်ရင် အကြောင်းကြားမည် (max 5) |
+| `/trades` | 📒 ဖွင့်ထားသော trades + P&L၊ ပိတ်ပြီးသားများ၏ R မှတ်တမ်း |
+| `/close <#>` | ✋ Trade ကို လက်ရှိ spot နဲ့ ပိတ်ပါ |
 | `/chart [N]` | 📊 N-day ဈေး chart ပုံ (default 7, max 30) |
 | `/alert above\|below <USD/oz>` | 🎯 Spot အဆင့်ရောက်ရင် one-shot alert (max 5) |
 | `/alerts` | 📋 သင့် price alerts စာရင်း |
@@ -62,7 +66,7 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 | `/setthreshold N` | ⚙️ Drop alert % ပြောင်းပါ |
 | `/setrisethreshold N` | 📈 Rise alert % ပြောင်းပါ |
 | `/status` | 🩺 Bot အခြေအနေ: နောက်ဆုံး run၊ hourly history၊ price feed၊ models၊ calendar၊ range တွက်ချိန်၊ dispatch token |
-| `/backup` | 🗄 Backup file: မှတ်တမ်း၊ subscribers၊ alerts၊ settings၊ price history — `python restore_backup.py FILE --apply` နဲ့ ပြန်ထည့်ပါ |
+| `/backup` | 🗄 Backup file: မှတ်တမ်း၊ subscribers၊ alerts၊ trades၊ settings၊ price history — `python restore_backup.py FILE --apply` နဲ့ ပြန်ထည့်ပါ |
 
 Commands reply **instantly via webhook** (primary); the Actions poller is a fallback that checks every **15 minutes**. `/help` and `/start` show **inline buttons** — tap instead of typing.
 
@@ -78,6 +82,8 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | FOMC / CPI / NFP / PCE မထွက်ခင် ~2 နာရီ | 📅 တစ်ကြိမ်တည်း ကြိုတင်သတိပေးချက် |
 | Spot ဈေးက owner ရဲ့ ပျမ်းမျှ ဝယ်ဈေးကို ဖြတ်တဲ့အခါ | 💼 Owner သာ — အပေါ်/အောက် ဖြတ်တိုင်း တစ်ကြိမ် |
 | ဈေးကွက်ဖွင့်ချိန် price source ရပ်သွားရင် | 🔀 Owner သာ — ပြန်မလှုပ်မချင်း တခြား source ကို ပြောင်းသုံး |
+| `/long` / `/short` trade က TP1၊ TP2၊ SL ရောက်ရင် | 🎯 / 🛑 ဖွင့်ထားသူ တစ်ဦးတည်းကိုသာ |
+| စမ်းသပ် signal က paper trade ဖွင့်/ပိတ်ရင် | 🧪 Owner သာ၊ live record ပါ — `/mute alerts` နဲ့ ပိတ်နိုင် |
 
 > 🔄 Price checks run every **5 minutes, 24/7** — gold trades around the clock
 > on weekdays, so overnight runs are what make the gap-down alert possible.
@@ -375,6 +381,19 @@ that far up in about 5.6% of weeks since 2003"). The rates are recomputed nightl
 from daily highs and lows. Those are futures extremes, so if anything they overstate
 how often 5-minute spot samples get there. The "sent" mark is saved before the
 alert goes out, so a failed save cannot turn into an alert every five minutes.
+
+**🎯 Long / Short plans (`/signal`, `tradeplan.py`):** the SL sits one ordinary
+trading day's move from the entry (EWMA volatility over 23 market hours, "1R"), TP1
+1R and TP2 2R the other way, so the levels widen in a jumpy week. Replayed over
+Aug 2024 – Dec 2026 hourly gold with a $0.30/oz cost, both sides reached TP1 before
+the SL 49% of the time, about a coin flip. Six ways of choosing the side were tested.
+Only "follow the move" (long when the TA reading is RISING / OVERBOUGHT, short when
+DIPPING / OVERSOLD) passed: 55% of 516 trades, +0.12R on average, p = 0.002. It is
+**fragile**, though: one hour's delay cut it to +0.05R, and a 25% closer or 50% wider
+stop left nothing measurable. So it is shown to the owner only, marked 🧪, and
+paper-traded live; the live record beside it is what will settle it. Re-run it with
+Actions → **Backtest** → *plans only*. The bot places no orders and checks spot every
+few minutes, so it can miss a brief touch: keep the real SL at your broker.
 
 **📐 `/alert` context:** when you set a price alert, the reply also says which range
 the target sits in ("inside the 1 month 80% range"), or that it is beyond even the

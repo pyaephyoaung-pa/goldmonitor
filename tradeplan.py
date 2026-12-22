@@ -20,10 +20,15 @@ Two halves:
      bot places no orders and is no substitute for a stop at the broker. It
      sees one price every few minutes, so it can miss a touch and come back.
 
-What this does NOT do is predict the side. backtest.py replays these exact
-levels over two years of hourly gold (its "Long / Short plans" table) for
-several ways of picking a side. BACKTEST below holds what it measured, and
-/signal quotes it.
+Which side? backtest.py replays these exact levels over two years of hourly
+gold (its "Long / Short plans" table) for six ways of picking one. Five made
+nothing. "Follow the move" (long while the TA reading is RISING or OVERBOUGHT,
+short while DIPPING or OVERSOLD) won 55% of 516 trades to TP1, average +0.12R,
+p = 0.002. But it is fragile: entering one hour later cut that to +0.05R, and a
+stop 25% closer or 50% wider left nothing measurable. So it is shown to the
+owner only, marked experimental, and paper-traded live from here on
+(update_signal()), one trade at a time as in the replay. Its live record sits
+next to it, and is the evidence that will count.
 
 All stdlib: this is on the webhook's import path.
 """
@@ -52,6 +57,18 @@ OZ_PER_LOT = 100              # XAU/USD standard contract; 0.01 lot = 1 oz
 
 MAX_OPEN_PER_USER = 5
 CLOSED_KEEP = 50              # closed trades kept per chat for the record
+
+# What backtest.py measured (Actions -> Backtest prints the rates line). Percent
+# of entries, one per open hour, that reached the target / the stop first; the
+# rest did neither within MAX_HOLD_HOURS. "signal" is the rule in signal_side().
+BACKTEST = {"from": "2024-08-06", "to": "2026-12-22",
+            "rates": {"long": {"tp1": [49, 49], "tp2": [32, 59]},
+                      "short": {"tp1": [49, 49], "tp2": [29, 62]}},
+            "signal": {"won": 55, "n": 516}}
+
+# The signal's own paper trades live next to the chats' trades, under a key no
+# Telegram chat id can be.
+SIGNAL_KEY = "signal"
 
 # A typed entry, stop or target further than this from spot is a typo.
 MAX_DISTANCE = 0.25
@@ -101,6 +118,104 @@ def plan(history: list, price: float | None = None) -> dict | None:
     return {"price": price, "unit": unit,
             "trend": rangecast.trends(rows, sigmas)[-1],
             **{side: levels(side, price, unit) for side in SIDES}}
+
+
+def signal_side(reading: str | None) -> str | None:
+    """The side of the experimental signal for a TA reading, or None."""
+    if reading in ("RISING", "OVERBOUGHT"):
+        return "long"
+    if reading in ("DIPPING", "OVERSOLD"):
+        return "short"
+    return None
+
+
+# ── Tracked trades ──────────────────────────────────────────────
+#
+# A book is {"open": [trade], "closed": [trade]} for one chat. A trade is
+# {"side", "entry", "sl", "tp1", "tp2", "opened"}; tp2 is None when there is a
+# single target, and then tp1 closes it.
+
+def new_trade(lv: dict, now: datetime, single: bool = False) -> dict:
+    return {"side": lv["side"], "entry": lv["entry"], "sl": lv["sl"],
+            "tp1": lv["tp1"], "tp2": None if single else lv.get("tp2"),
+            "opened": now.isoformat()}
+
+
+def result_r(trade: dict, price: float) -> float:
+    """Profit at `price` in units of the trade's own risk."""
+    risk = abs(trade["entry"] - trade["sl"])
+    return profit(trade, price) / risk if risk else 0.0
+
+
+def profit(trade: dict, price: float) -> float:
+    """Dollars per ounce at `price`; negative is a loss."""
+    return (price - trade["entry"]) * (1 if trade["side"] == "long" else -1)
+
+
+def close(book: dict, trade: dict, how: str, price: float, now: datetime):
+    """Move an open trade to the closed list."""
+    book["open"] = [t for t in book.get("open", []) if t is not trade]
+    trade.update(how=how, exit=round(price, 2), closed=now.isoformat(),
+                 r=round(result_r(trade, price), 2))
+    book["closed"] = (book.get("closed", []) + [trade])[-CLOSED_KEEP:]
+
+
+def check(book: dict, price: float, now: datetime) -> list:
+    """[(event, trade)] for levels `price` has reached; updates the book.
+
+    event is "tp1" (the trade runs on to TP2), or "tp" / "sl", which close it.
+    A target fills at its own price, a stop at the price seen: over a weekend
+    gap that is where a real stop would have filled too.
+    """
+    out = []
+    for trade in list(book.get("open", [])):
+        sign = 1 if trade["side"] == "long" else -1
+        last = trade["tp2"] if trade.get("tp2") else trade["tp1"]
+        if sign * (price - trade["sl"]) <= 0:
+            close(book, trade, "sl", price, now)
+            out.append(("sl", trade))
+        elif sign * (price - last) >= 0:
+            close(book, trade, "tp", last, now)
+            out.append(("tp", trade))
+        elif trade.get("tp2") and not trade.get("tp1_at") \
+                and sign * (price - trade["tp1"]) >= 0:
+            trade["tp1_at"] = now.isoformat()
+            out.append(("tp1", trade))
+    return out
+
+
+def record(book: dict | None) -> dict | None:
+    """{"n", "won", "total_r"} over the closed trades, or None before the first."""
+    closed = (book or {}).get("closed") or []
+    if not closed:
+        return None
+    return {"n": len(closed), "won": sum(t["r"] > 0 for t in closed),
+            "total_r": round(sum(t["r"] for t in closed), 2)}
+
+
+def update_signal(book: dict, history: list, reading: str | None,
+                  price: float, now: datetime) -> list:
+    """Run the signal's paper trades one step: [(event, trade)].
+
+    The replay's rules: one trade at a time to TP1 or the stop, closed at the
+    market after MAX_HOLD_HOURS ("time"), and the next one opened ("open") as
+    soon as there is a side. Nothing happens while the market is shut.
+    """
+    if not goldapi.market_should_be_open(now):
+        return []
+    out = check(book, price, now)
+    for trade in list(book.get("open", [])):
+        if now - datetime.fromisoformat(trade["opened"]) >= timedelta(hours=MAX_HOLD_HOURS):
+            close(book, trade, "time", price, now)
+            out.append(("time", trade))
+    side = signal_side(reading)
+    if side and not book.get("open"):
+        both = plan(history, price)
+        if both:
+            trade = new_trade(both[side], now, single=True)
+            book.setdefault("open", []).append(trade)
+            out.append(("open", trade))
+    return out
 
 
 # ── Replaying a trade (backtest.py) ─────────────────────────────

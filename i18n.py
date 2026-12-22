@@ -989,6 +989,231 @@ STRINGS: dict[str, dict[str, str]] = {
         "th": "🗑 ลบการแจ้งเตือนแล้ว: {dir} {price}",
     },
 
+    # ── /signal, /long, /short, /trades, /close (tradeplan.py) ──
+    "trade.long": {"en": "🟢 LONG", "my": "🟢 LONG (အတက်)", "th": "🟢 LONG (ขาขึ้น)"},
+    "trade.short": {"en": "🔴 SHORT", "my": "🔴 SHORT (အကျ)", "th": "🔴 SHORT (ขาลง)"},
+    "trade.entry": {
+        "en": "  ▶️ Entry: {price}",
+        "my": "  ▶️ ဝင်ဈေး: {price}",
+        "th": "  ▶️ เข้า: {price}",
+    },
+    "signal.header": {
+        "en": "🎯 <b>Long / Short TP &amp; SL</b>\n🌍 Spot: {price}/oz",
+        "my": "🎯 <b>Long / Short TP &amp; SL</b>\n🌍 Spot: {price}/oz",
+        "th": "🎯 <b>Long / Short TP &amp; SL</b>\n🌍 Spot: {price}/oz",
+    },
+    "signal.need_data": {
+        "en": "⏳ Not enough price history yet to size a stop",
+        "my": "⏳ SL တွက်ရန် ဈေးနှုန်းမှတ်တမ်း မလုံလောက်သေးပါ",
+        "th": "⏳ ข้อมูลราคายังไม่พอสำหรับคำนวณ SL",
+    },
+    "signal.closed": {
+        "en": "🔒 The market is closed. It can open at a different price",
+        "my": "🔒 ဈေးကွက် ပိတ်ထားပါသည်။ ပြန်ဖွင့်ချိန် ဈေးကွာနိုင်ပါသည်",
+        "th": "🔒 ตลาดปิดอยู่ ราคาเปิดอาจต่างจากนี้",
+    },
+    "signal.side": {
+        "en": "🧪 Signal: <b>{side}</b> (following the current move)",
+        "my": "🧪 Signal: <b>{side}</b> (လက်ရှိ ဈေးသွားရာဘက်)",
+        "th": "🧪 สัญญาณ: <b>{side}</b> (ตามทิศทางปัจจุบัน)",
+    },
+    "signal.no_side": {
+        "en": "🧪 Signal: none now, the price has no clear move",
+        "my": "🧪 Signal: ယခု မရှိပါ၊ ဈေးက ဘက်မရွေးသေးပါ",
+        "th": "🧪 สัญญาณ: ยังไม่มี ราคายังไม่เลือกทิศทาง",
+    },
+    "signal.caveat": {
+        "en": ("⚠️ Experimental. It won {won}% of {n} trades in a 2-year replay, but most "
+               "of that gain disappeared when the entry or the stop moved a little"),
+        "my": ("⚠️ စမ်းသပ်ဆဲ။ ၂ နှစ်စာ ပြန်စစ်ရာ trade {n} ခုတွင် {won}% နိုင်သော်လည်း "
+               "ဝင်ချိန် သို့မဟုတ် SL အနည်းငယ်ပြောင်းရုံနှင့် အမြတ်အများစု ပျောက်သွားပါသည်"),
+        "th": ("⚠️ ทดลอง ย้อนหลัง 2 ปีชนะ {won}% จาก {n} ครั้ง แต่กำไรส่วนใหญ่หายไป"
+               "เมื่อเวลาเข้าหรือ SL เปลี่ยนเพียงเล็กน้อย"),
+    },
+    "signal.live": {
+        "en": "📒 Live signal record: won {won} of {n}, total {r}R",
+        "my": "📒 Signal live မှတ်တမ်း: {n} ခုတွင် {won} ခုနိုင်၊ စုစုပေါင်း {r}R",
+        "th": "📒 สถิติสัญญาณจริง: ชนะ {won} จาก {n} รวม {r}R",
+    },
+    "signal.live_none": {
+        "en": "📒 Live signal record: no closed trades yet",
+        "my": "📒 Signal live မှတ်တမ်း: ပိတ်ပြီး trade မရှိသေးပါ",
+        "th": "📒 สถิติสัญญาณจริง: ยังไม่มีรายการที่ปิด",
+    },
+    "signal.lot": {
+        "en": "💵 0.01 lot (1 oz) loses about {risk} at the SL",
+        "my": "💵 0.01 lot (1 oz) ဆိုလျှင် SL ထိပါက {risk} ခန့် ရှုံးမည်",
+        "th": "💵 0.01 lot (1 oz) ขาดทุนประมาณ {risk} เมื่อถึง SL",
+    },
+    "signal.rates": {
+        "en": ("📊 2-year replay, target reached before the SL:\n"
+               "  LONG: TP1 {long1}% · TP2 {long2}%\n"
+               "  SHORT: TP1 {short1}% · TP2 {short2}%"),
+        "my": ("📊 ၂ နှစ်စာ ပြန်စစ်ချက်၊ SL မထိမီ TP ရောက်နှုန်း:\n"
+               "  LONG: TP1 {long1}% · TP2 {long2}%\n"
+               "  SHORT: TP1 {short1}% · TP2 {short2}%"),
+        "th": ("📊 ย้อนหลัง 2 ปี ถึง TP ก่อน SL:\n"
+               "  LONG: TP1 {long1}% · TP2 {long2}%\n"
+               "  SHORT: TP1 {short1}% · TP2 {short2}%"),
+    },
+    "signal.footer": {
+        "en": ("ℹ️ The SL is one normal day's move away. For reference, not advice.\n"
+               "👉 /long or /short: I will tell you when TP or SL is reached"),
+        "my": ("ℹ️ SL အကွာအဝေး = ပုံမှန် တစ်ရက်စာ ဈေးလှုပ်ရှားမှု။ ကိုးကားရန်သာ၊ အကြံပေးချက် မဟုတ်ပါ။\n"
+               "👉 /long သို့မဟုတ် /short: TP / SL ရောက်လျှင် အကြောင်းကြားပါမည်"),
+        "th": ("ℹ️ SL ห่างเท่าการเคลื่อนไหวปกติหนึ่งวัน ใช้อ้างอิง ไม่ใช่คำแนะนำ\n"
+               "👉 /long หรือ /short: จะแจ้งเมื่อถึง TP หรือ SL"),
+    },
+    "signal.new": {
+        "en": "🧪 <b>New signal: {side}</b> (experimental)\n{levels}",
+        "my": "🧪 <b>Signal အသစ်: {side}</b> (စမ်းသပ်ဆဲ)\n{levels}",
+        "th": "🧪 <b>สัญญาณใหม่: {side}</b> (ทดลอง)\n{levels}",
+    },
+    "signal.tag": {
+        "en": "🧪 Signal trade (experimental)",
+        "my": "🧪 Signal trade (စမ်းသပ်ဆဲ)",
+        "th": "🧪 รายการตามสัญญาณ (ทดลอง)",
+    },
+    "trade.usage": {
+        "en": ("📝 Usage, prices in USD/oz:\n"
+               "<code>/long</code> enter at spot, TP and SL worked out for you\n"
+               "<code>/long 4010</code> your own entry\n"
+               "<code>/long 4010 3980 4070</code> entry, SL, TP\n"
+               "<code>/short</code> works the same way"),
+        "my": ("📝 Usage, ဈေးများက USD/oz ဖြစ်ပါသည်:\n"
+               "<code>/long</code> လက်ရှိ spot ဖြင့်ဝင်၊ TP / SL ကို bot က တွက်ပေးမည်\n"
+               "<code>/long 4010</code> ကိုယ့်ဝင်ဈေးဖြင့်\n"
+               "<code>/long 4010 3980 4070</code> ဝင်ဈေး၊ SL၊ TP\n"
+               "<code>/short</code> လည်း အတူတူပါ"),
+        "th": ("📝 วิธีใช้ ราคาเป็น USD/oz:\n"
+               "<code>/long</code> เข้าที่ spot บอทคำนวณ TP / SL ให้\n"
+               "<code>/long 4010</code> ราคาเข้าของคุณ\n"
+               "<code>/long 4010 3980 4070</code> ราคาเข้า, SL, TP\n"
+               "<code>/short</code> ใช้แบบเดียวกัน"),
+    },
+    "trade.too_far": {
+        "en": "⚠️ That is too far from spot ({price}/oz). Check the numbers",
+        "my": "⚠️ Spot ({price}/oz) နှင့် အလွန်ကွာနေပါသည်။ ဂဏန်းများ ပြန်စစ်ပါ",
+        "th": "⚠️ ห่างจาก spot ({price}/oz) มากเกินไป กรุณาตรวจตัวเลข",
+    },
+    "trade.order_long": {
+        "en": "⚠️ For a LONG: SL below the entry, TP above it",
+        "my": "⚠️ LONG အတွက် SL က ဝင်ဈေးအောက်၊ TP က ဝင်ဈေးအထက် ဖြစ်ရပါမည်",
+        "th": "⚠️ LONG: SL ต้องต่ำกว่าราคาเข้า และ TP ต้องสูงกว่า",
+    },
+    "trade.order_short": {
+        "en": "⚠️ For a SHORT: SL above the entry, TP below it",
+        "my": "⚠️ SHORT အတွက် SL က ဝင်ဈေးအထက်၊ TP က ဝင်ဈေးအောက် ဖြစ်ရပါမည်",
+        "th": "⚠️ SHORT: SL ต้องสูงกว่าราคาเข้า และ TP ต้องต่ำกว่า",
+    },
+    "trade.already_past": {
+        "en": "⚠️ Spot ({price}/oz) is already past the SL or TP of this trade",
+        "my": "⚠️ Spot ({price}/oz) သည် ဤ trade ၏ SL သို့မဟုတ် TP ကို ကျော်နေပြီ ဖြစ်ပါသည်",
+        "th": "⚠️ Spot ({price}/oz) เลย SL หรือ TP ของรายการนี้แล้ว",
+    },
+    "trade.limit": {
+        "en": "⚠️ You can follow at most {max} trades. Close one with /close first",
+        "my": "⚠️ Trade {max} ခုထက် မပိုနိုင်ပါ။ /close ဖြင့် အရင်ပိတ်ပါ",
+        "th": "⚠️ ติดตามได้สูงสุด {max} รายการ ปิดด้วย /close ก่อน",
+    },
+    "trade.not_saved": {
+        "en": "⚠️ Could not save it, nothing changed. Please try again",
+        "my": "⚠️ သိမ်းမရပါ၊ ဘာမှ မပြောင်းပါ။ ထပ်ကြိုးစားပါ",
+        "th": "⚠️ บันทึกไม่สำเร็จ ไม่มีอะไรเปลี่ยน กรุณาลองอีกครั้ง",
+    },
+    "trade.opened": {
+        "en": ("✅ <b>Following {side}</b>\n{levels}\n"
+               "🔔 I check about every 5 minutes and will tell you at TP / SL.\n"
+               "⚠️ This is not a real order. Set the SL at your broker too"),
+        "my": ("✅ <b>{side} ကို စောင့်ကြည့်နေပါပြီ</b>\n{levels}\n"
+               "🔔 ၅ မိနစ်ခန့်တစ်ကြိမ် စစ်ပြီး TP / SL ရောက်လျှင် အကြောင်းကြားပါမည်။\n"
+               "⚠️ ဒါက order အစစ် မဟုတ်ပါ။ Broker မှာလည်း SL ထားပါ"),
+        "th": ("✅ <b>กำลังติดตาม {side}</b>\n{levels}\n"
+               "🔔 ตรวจทุกประมาณ 5 นาที และจะแจ้งเมื่อถึง TP / SL\n"
+               "⚠️ นี่ไม่ใช่คำสั่งซื้อขายจริง กรุณาตั้ง SL ที่โบรกเกอร์ด้วย"),
+    },
+    "trade.event_tp1": {
+        "en": ("🎯 <b>TP1 reached</b> · {side}\n"
+               "Entry {entry} → TP1 {at} ({pnl}/oz, {r}R)\n"
+               "🌍 Spot: {price}/oz\n"
+               "Still following to TP2 {tp2}, SL {sl}"),
+        "my": ("🎯 <b>TP1 ရောက်ပါပြီ</b> · {side}\n"
+               "ဝင်ဈေး {entry} → TP1 {at} ({pnl}/oz, {r}R)\n"
+               "🌍 Spot: {price}/oz\n"
+               "TP2 {tp2}၊ SL {sl} အထိ ဆက်စောင့်ကြည့်နေပါမည်"),
+        "th": ("🎯 <b>ถึง TP1</b> · {side}\n"
+               "เข้า {entry} → TP1 {at} ({pnl}/oz, {r}R)\n"
+               "🌍 Spot: {price}/oz\n"
+               "ติดตามต่อถึง TP2 {tp2}, SL {sl}"),
+    },
+    "trade.event_tp": {
+        "en": ("🏁 <b>Target reached</b> · {side}\n"
+               "Entry {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+        "my": ("🏁 <b>TP ရောက်ပါပြီ</b> · {side}\n"
+               "ဝင်ဈေး {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+        "th": ("🏁 <b>ถึงเป้าหมาย TP</b> · {side}\n"
+               "เข้า {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+    },
+    "trade.event_sl": {
+        "en": ("🛑 <b>SL reached</b> · {side}\n"
+               "Entry {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+        "my": ("🛑 <b>SL ထိပါပြီ</b> · {side}\n"
+               "ဝင်ဈေး {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+        "th": ("🛑 <b>ถึง SL</b> · {side}\n"
+               "เข้า {entry} → {at} ({pnl}/oz, {r}R)\n🌍 Spot: {price}/oz"),
+    },
+    "trade.event_time": {
+        "en": ("⌛ <b>Closed after 7 days</b> · {side}\n"
+               "Entry {entry} → {at} ({pnl}/oz, {r}R)"),
+        "my": ("⌛ <b>၇ ရက်ပြည့်၍ ပိတ်ပါသည်</b> · {side}\n"
+               "ဝင်ဈေး {entry} → {at} ({pnl}/oz, {r}R)"),
+        "th": ("⌛ <b>ปิดหลังครบ 7 วัน</b> · {side}\n"
+               "เข้า {entry} → {at} ({pnl}/oz, {r}R)"),
+    },
+    "trade.event_manual": {
+        "en": ("✅ <b>Trade closed</b> · {side}\n"
+               "Entry {entry} → {at} ({pnl}/oz, {r}R)"),
+        "my": ("✅ <b>Trade ပိတ်ပြီး</b> · {side}\n"
+               "ဝင်ဈေး {entry} → {at} ({pnl}/oz, {r}R)"),
+        "th": ("✅ <b>ปิดรายการแล้ว</b> · {side}\n"
+               "เข้า {entry} → {at} ({pnl}/oz, {r}R)"),
+    },
+    "trades.empty": {
+        "en": "📂 No trades yet. See the levels with /signal, start with /long or /short",
+        "my": "📂 Trade မရှိသေးပါ။ /signal ဖြင့် အဆင့်များကြည့်ပြီး /long သို့မဟုတ် /short ဖြင့် စပါ",
+        "th": "📂 ยังไม่มีรายการ ดูระดับราคาที่ /signal แล้วเริ่มด้วย /long หรือ /short",
+    },
+    "trades.header": {
+        "en": "📒 <b>Your trades</b>",
+        "my": "📒 <b>သင့် trades</b>",
+        "th": "📒 <b>รายการของคุณ</b>",
+    },
+    "trades.now": {
+        "en": "  💵 Now: {pnl}/oz ({r}R)",
+        "my": "  💵 ယခု: {pnl}/oz ({r}R)",
+        "th": "  💵 ตอนนี้: {pnl}/oz ({r}R)",
+    },
+    "trades.record": {
+        "en": "📊 Closed: won {won} of {n}, total {r}R (1R = the risk to the SL)",
+        "my": "📊 ပိတ်ပြီး: {n} ခုတွင် {won} ခုနိုင်၊ စုစုပေါင်း {r}R (1R = SL အထိ ရှုံးနိုင်သည့်ပမာဏ)",
+        "th": "📊 ปิดแล้ว: ชนะ {won} จาก {n} รวม {r}R (1R = ความเสี่ยงถึง SL)",
+    },
+    "trades.hint": {
+        "en": "✋ Close one at spot: <code>/close 1</code>",
+        "my": "✋ လက်ရှိ spot ဖြင့် ပိတ်ရန်: <code>/close 1</code>",
+        "th": "✋ ปิดที่ราคา spot: <code>/close 1</code>",
+    },
+    "close.usage": {
+        "en": "📝 Usage: <code>/close 1</code> (see numbers in /trades)",
+        "my": "📝 Usage: <code>/close 1</code> (/trades မှာ နံပါတ်ကြည့်ပါ)",
+        "th": "📝 วิธีใช้: <code>/close 1</code> (ดูหมายเลขที่ /trades)",
+    },
+    "close.not_found": {
+        "en": "⚠️ Trade #{index} not found. Check /trades",
+        "my": "⚠️ Trade #{index} မရှိပါ။ /trades မှာ ကြည့်ပါ",
+        "th": "⚠️ ไม่พบรายการ #{index} ดูที่ /trades",
+    },
+
     # ── /subscribe and /unsubscribe ─────────────────────────────
     "subscribe.owner": {
         "en": "✅ You are the bot owner — you always receive alerts",
@@ -1155,6 +1380,9 @@ STRINGS: dict[str, dict[str, str]] = {
                "━━━━━━━━━━━━━━━\n"
                "💰 /price — current gold price\n"
                "🔮 /predict — 4h/12h/24h outlook\n"
+               "🎯 /signal — Long / Short entry, TP and SL levels\n"
+               "📒 /long | /short — follow a trade, told at TP / SL\n"
+               "📒 /trades — your trades | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — N-day price chart (default 7)\n"
                "🎯 /alert above|below &lt;USD/oz&gt; — alert me at a spot level\n"
                "📋 /alerts — your alerts | 🗑 /delalert &lt;#&gt;\n"
@@ -1182,6 +1410,9 @@ STRINGS: dict[str, dict[str, str]] = {
                "━━━━━━━━━━━━━━━\n"
                "💰 /price — လက်ရှိ ရွှေဈေး\n"
                "🔮 /predict — 4h/12h/24h ခန့်မှန်းချက်\n"
+               "🎯 /signal — Long / Short ဝင်ဈေး၊ TP၊ SL\n"
+               "📒 /long | /short — trade စောင့်ကြည့်၊ TP / SL ရောက်လျှင် အကြောင်းကြား\n"
+               "📒 /trades — သင့် trades | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — N-day ဈေး chart (default 7)\n"
                "🎯 /alert above|below &lt;USD/oz&gt; — spot ရောက်ရင် အကြောင်းကြားပါ\n"
                "📋 /alerts — သင့် alerts | 🗑 /delalert &lt;#&gt;\n"
@@ -1209,6 +1440,9 @@ STRINGS: dict[str, dict[str, str]] = {
                "━━━━━━━━━━━━━━━\n"
                "💰 /price — ราคาทองปัจจุบัน\n"
                "🔮 /predict — แนวโน้ม 4h/12h/24h\n"
+               "🎯 /signal — ราคาเข้า TP และ SL ของ Long / Short\n"
+               "📒 /long | /short — ติดตามรายการ แจ้งเมื่อถึง TP / SL\n"
+               "📒 /trades — รายการของคุณ | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — กราฟราคา N วัน (ค่าเริ่มต้น 7)\n"
                "🎯 /alert above|below &lt;USD/oz&gt; — แจ้งเตือนที่ระดับ spot ที่กำหนด\n"
                "📋 /alerts — การแจ้งเตือนของคุณ | 🗑 /delalert &lt;#&gt;\n"
@@ -1457,6 +1691,8 @@ STRINGS: dict[str, dict[str, str]] = {
     # ── Inline keyboard button labels ───────────────────────────
     "btn.price": {"en": "💰 Price", "my": "💰 Price", "th": "💰 ราคา"},
     "btn.predict": {"en": "🔮 Predict", "my": "🔮 Predict", "th": "🔮 พยากรณ์"},
+    "btn.signal": {"en": "🎯 TP / SL", "my": "🎯 TP / SL", "th": "🎯 TP / SL"},
+    "btn.trades": {"en": "📒 Trades", "my": "📒 Trades", "th": "📒 รายการ"},
     "btn.chart": {"en": "📊 Chart", "my": "📊 Chart", "th": "📊 กราฟ"},
     "btn.macro": {"en": "🌍 Macro", "my": "🌍 Macro", "th": "🌍 Macro"},
     "btn.subscribe": {"en": "🔔 Subscribe", "my": "🔔 Subscribe", "th": "🔔 สมัคร"},
