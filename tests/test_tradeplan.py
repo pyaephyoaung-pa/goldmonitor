@@ -61,7 +61,10 @@ def test_the_two_sides_mirror_each_other_around_the_entry():
     lg, sh = both["long"], both["short"]
     assert lg["sl"] < 4000 < lg["tp1"] < lg["tp2"]
     assert sh["sl"] > 4000 > sh["tp1"] > sh["tp2"]
-    assert lg["tp1"] == sh["sl"] and sh["tp1"] == lg["sl"]
+    risk = 4000 - lg["sl"]
+    assert sh["sl"] - 4000 == pytest.approx(risk, abs=0.03)
+    assert lg["tp1"] - 4000 == pytest.approx(1.5 * risk, abs=0.03)
+    assert 4000 - sh["tp1"] == pytest.approx(1.5 * risk, abs=0.03)
     assert lg["tp2"] - 4000 == pytest.approx(2 * (4000 - lg["sl"]), abs=0.03)
 
 
@@ -112,6 +115,7 @@ def test_the_signal_holds_one_trade_at_a_time_and_times_out():
     assert tradeplan.update_signal(book, hist, "NEUTRAL", 4000.0, NOW) == []
     [(event, trade)] = tradeplan.update_signal(book, hist, "RISING", 4000.0, NOW)
     assert event == "open" and trade["side"] == "long" and trade["tp2"] is None
+    assert trade["tp1"] - 4000 == pytest.approx(1.5 * (4000 - trade["sl"]), abs=0.03)
     assert tradeplan.update_signal(book, hist, "DIPPING", 4000.0, NOW) == []
     later = NOW + _dt.timedelta(hours=tradeplan.MAX_HOLD_HOURS)
     events = tradeplan.update_signal(book, hist, "DIPPING", 4001.0, later)
@@ -159,6 +163,7 @@ def test_signal_trades_go_to_the_owner_only_and_respect_mute(monkeypatch, store,
     store[storage.SUBSCRIBERS_FILE] = {"chat_ids": ["111"], "prefs": {}}
     gold_monitor.watch_trades(_history(), "RISING", 4000.0, NOW)
     assert [c for c, _ in sent] == ["999"] and "LONG" in sent[0][1]
+    assert "SL:TP 1:1.5" in sent[0][1]
 
     sent.clear()
     store[storage.TRADES_FILE] = {}
@@ -274,8 +279,8 @@ def test_a_random_walk_has_no_edge_and_the_report_renders():
         h["usd_oz"] = h["thb_gram"]
     res = backtest.plan_replay(hist)
     assert not any(s["edge"] for by in res["rules"].values() for s in by.values())
-    assert res["robust"] == {}
-    assert "TP1 (1R)" in backtest.format_plans(res)
+    assert list(res["robust"]) == ["follow the move (TA), TP1"], "the signal, always"
+    assert "TP1 (1.5R)" in backtest.format_plans(res)
 
 
 def test_the_report_says_so_when_there_is_no_dollar_history():

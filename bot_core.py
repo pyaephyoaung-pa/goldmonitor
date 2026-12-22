@@ -1232,7 +1232,8 @@ def cmd_signal(chat_id: str, lang: str):
         side = tradeplan.signal_side(predictor.analyze(history).get("overall_signal"))
         lines.append(i18n.t("signal.side", lang, side=_side_label(side, lang)) if side
                      else i18n.t("signal.no_side", lang))
-        lines.append(i18n.t("signal.caveat", lang, **tradeplan.BACKTEST["signal"]))
+        lines.append(i18n.t("signal.caveat", lang, ratio=f"{tradeplan.TP_R[0]:g}",
+                            **tradeplan.BACKTEST["signal"]))
         lines.append(signal_record_text(
             storage.load_trades().get(tradeplan.SIGNAL_KEY), lang))
     for side in tradeplan.SIDES:
