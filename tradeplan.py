@@ -54,6 +54,7 @@ TP_R = (1.0, 2.0)
 MAX_HOLD_HOURS = 7 * 24
 
 OZ_PER_LOT = 100              # XAU/USD standard contract; 0.01 lot = 1 oz
+MIN_LOT = 0.01
 
 MAX_OPEN_PER_USER = 5
 CLOSED_KEEP = 50              # closed trades kept per chat for the record
@@ -118,6 +119,21 @@ def plan(history: list, price: float | None = None) -> dict | None:
     return {"price": price, "unit": unit,
             "trend": rangecast.trends(rows, sigmas)[-1],
             **{side: levels(side, price, unit) for side in SIDES}}
+
+
+def lot_size(balance: float, risk_pct: float, distance: float) -> dict:
+    """The position that loses at most risk_pct of balance at a stop
+    `distance` dollars per ounce away.
+
+    {"budget", "lots", "loss", "min_loss"}: lots is rounded DOWN to 0.01, so
+    the loss never exceeds the budget, and is 0.0 when even 0.01 lot would.
+    """
+    budget = balance * risk_pct / 100
+    min_loss = distance * OZ_PER_LOT * MIN_LOT
+    # The epsilon keeps an exact fit (30 / 30) from flooring to one step less.
+    steps = math.floor(budget / min_loss + 1e-9)
+    return {"budget": budget, "lots": round(steps * MIN_LOT, 2),
+            "loss": steps * min_loss, "min_loss": min_loss}
 
 
 def signal_side(reading: str | None) -> str | None:

@@ -1309,6 +1309,57 @@ def _open_trade(chat_id: str, args: str, lang: str, side: str):
                         levels=trade_levels_text(trade, lang)), chat_id)
 
 
+def cmd_lot(chat_id: str, args: str, lang: str):
+    """/lot <balance> <risk %> [entry SL]: the lot size for that risk.
+
+    Without an entry and SL it uses spot and /signal's stop distance.
+    """
+    values = [parse_amount(p.strip("$%")) for p in args.split()]
+    if (any(v is None or v <= 0 for v in values) or len(values) not in (2, 4)
+            or values[1] > 100):
+        send_message(i18n.t("lot.usage", lang), chat_id)
+        return
+    balance, risk_pct = values[:2]
+    _, usd_oz, _ = goldapi.get_gold_price()
+    if usd_oz is None:
+        send_message(i18n.t("err.price_fetch", lang), chat_id)
+        return
+    if len(values) == 4:
+        entry, sl = values[2:]
+        if any(abs(v / usd_oz - 1) > tradeplan.MAX_DISTANCE for v in (entry, sl)):
+            send_message(i18n.t("trade.too_far", lang, price=fmt_usd(usd_oz)), chat_id)
+            return
+        distance = abs(entry - sl)
+        if distance < 0.01:
+            send_message(i18n.t("lot.usage", lang), chat_id)
+            return
+    else:
+        both = tradeplan.plan(storage.get_price_history(), usd_oz)
+        if not both:
+            send_message(i18n.t("signal.need_data", lang), chat_id)
+            return
+        entry, distance = usd_oz, both["long"]["risk"]
+
+    size = tradeplan.lot_size(balance, risk_pct, distance)
+    lines = [i18n.t("lot.header", lang),
+             i18n.t("lot.risk", lang, balance=fmt_usd(balance), pct=f"{risk_pct:g}",
+                    budget=fmt_usd(size["budget"])),
+             i18n.t("lot.distance" if len(values) == 4 else "lot.distance_auto", lang,
+                    distance=fmt_usd(distance)),
+             "━━━━━━━━━━━━━━━"]
+    if size["lots"]:
+        oz = size["lots"] * tradeplan.OZ_PER_LOT
+        lines += [i18n.t("lot.result", lang, lots=f"{size['lots']:,.2f}", oz=f"{oz:,.0f}",
+                         loss=fmt_usd(size["loss"])),
+                  i18n.t("lot.value", lang, value=fmt_usd(oz * entry),
+                         leverage=f"{oz * entry / balance:,.1f}")]
+    else:
+        lines.append(i18n.t("lot.too_small", lang, loss=fmt_usd(size["min_loss"]),
+                            pct=f"{size['min_loss'] / balance * 100:,.1f}"))
+    lines.append(i18n.t("lot.footer", lang))
+    send_message("\n".join(lines), chat_id)
+
+
 def cmd_long(chat_id: str, args: str, lang: str):
     _open_trade(chat_id, args, lang, "long")
 
@@ -1666,6 +1717,7 @@ PUBLIC_COMMANDS = {
     "/alerts": lambda cid, _, lang: cmd_alerts(cid, lang),
     "/delalert": cmd_delalert,
     "/signal": lambda cid, _, lang: cmd_signal(cid, lang),
+    "/lot": cmd_lot,
     "/long": cmd_long,
     "/short": cmd_short,
     "/trades": lambda cid, _, lang: cmd_trades(cid, lang),
@@ -1701,7 +1753,7 @@ COMMANDS = {**PUBLIC_COMMANDS, **OWNER_COMMANDS}
 # Stooq, QuickChart, a news feed. They get a tighter allowance than the rest
 # because abusing them costs somebody else's quota, not just ours.
 EXTERNAL_COMMANDS = {"/price", "/chart", "/macro", "/news", "/alert",
-                     "/signal", "/long", "/short", "/trades", "/close"}
+                     "/signal", "/lot", "/long", "/short", "/trades", "/close"}
 
 
 def _parse_command(text: str) -> tuple:

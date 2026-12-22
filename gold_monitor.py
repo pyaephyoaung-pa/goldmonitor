@@ -396,6 +396,59 @@ def alert_owner_on_cost_cross(thb_gram: float) -> bool:
 
 # ── Main Monitor ────────────────────────────────────────────────
 
+# ── Price outage ────────────────────────────────────────────────
+#
+# Every source failing used to be broadcast to all subscribers, on every run:
+# one message each per five minutes until the API came back. Nobody but the
+# owner can act on it, and they need to hear it once. Remembered in _bot_state,
+# saved BEFORE sending so a failed save cannot bring the repeats back.
+
+PRICE_OUTAGE_REMIND_H = 12   # a feed that keeps dropping out warns twice a day
+
+
+def note_price_outage(now: datetime) -> None:
+    """Tell the owner, once, that no source gave a price."""
+    print("[monitor] no price from any source")
+    try:
+        if storage.is_stand_in(storage.BOT_STATE_FILE):
+            fresh = storage.reload_bot_state()
+            if fresh is None:
+                return      # nothing can be remembered, so nothing is sent
+            _bot_state.clear()
+            _bot_state.update(fresh)
+        outage = dict(_bot_state.get("price_outage") or {})
+        warn = not bot_core._warned_within(outage.get("warned_at"), now, PRICE_OUTAGE_REMIND_H)
+        if outage.get("since") and not warn:
+            return
+        outage.setdefault("since", now.isoformat())
+        if warn:
+            outage.update(warned_at=now.isoformat(), told=True)
+        _bot_state["price_outage"] = outage
+        if storage.save_bot_state(_bot_state) and warn and TG_CHAT_ID:
+            bot_core.send_message(
+                i18n.t("monitor.api_error", storage.get_user_lang(TG_CHAT_ID)), TG_CHAT_ID)
+    except Exception as e:
+        print(f"[monitor] price outage notice failed: {e}")
+
+
+def note_price_back(now: datetime) -> None:
+    """Close an outage; the owner hears it only if they heard it begin."""
+    outage = _bot_state.get("price_outage") or {}
+    if not outage.get("since"):
+        return
+    try:
+        # warned_at stays, so a flapping feed does not warn on every dip.
+        _bot_state["price_outage"] = {"warned_at": outage.get("warned_at")}
+        if storage.save_bot_state(_bot_state) and outage.get("told") and TG_CHAT_ID:
+            lang = storage.get_user_lang(TG_CHAT_ID)
+            hours = (now - datetime.fromisoformat(outage["since"])).total_seconds() / 3600
+            bot_core.send_message(i18n.t(
+                "monitor.api_back", lang,
+                duration=bot_core.format_countdown(hours, lang)), TG_CHAT_ID)
+    except Exception as e:
+        print(f"[monitor] price recovery notice failed: {e}")
+
+
 def step_trades(books: dict, history: list, reading, usd_oz: float,
                 now: datetime) -> list:
     """Move every tracked trade on one step: [(book key, event, trade)]."""
@@ -489,7 +542,7 @@ def main():
     # ── Fetch Price ─────────────────────────────────────────────
     thb_gram, usd_oz, thb_rate = goldapi.get_gold_price()
     if thb_gram is None:
-        notify(lambda lang: i18n.t("monitor.api_error", lang))
+        note_price_outage(now)
         return
 
     print(f"  Gold: {fmt(thb_gram)}/g (${usd_oz}/oz) [THB rate: {thb_rate}]")
@@ -514,6 +567,8 @@ def main():
             _bot_state.update(fresh)
             _apply_thresholds(_bot_state)
             print("  Bot state re-read: the import-time read had failed")
+
+    note_price_back(now)
 
     # ── Day State ───────────────────────────────────────────────
     state = storage.load_day_state()

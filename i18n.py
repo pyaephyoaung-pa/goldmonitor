@@ -1041,9 +1041,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "th": "📒 สถิติสัญญาณจริง: ยังไม่มีรายการที่ปิด",
     },
     "signal.lot": {
-        "en": "💵 0.01 lot (1 oz) loses about {risk} at the SL",
-        "my": "💵 0.01 lot (1 oz) ဆိုလျှင် SL ထိပါက {risk} ခန့် ရှုံးမည်",
-        "th": "💵 0.01 lot (1 oz) ขาดทุนประมาณ {risk} เมื่อถึง SL",
+        "en": "💵 0.01 lot (1 oz) loses about {risk} at the SL. Size yours: <code>/lot 1000 1</code>",
+        "my": "💵 0.01 lot (1 oz) ဆိုလျှင် SL ထိပါက {risk} ခန့် ရှုံးမည်။ Lot တွက်ရန်: <code>/lot 1000 1</code>",
+        "th": "💵 0.01 lot (1 oz) ขาดทุนประมาณ {risk} เมื่อถึง SL คำนวณ lot: <code>/lot 1000 1</code>",
     },
     "signal.rates": {
         "en": ("📊 2-year replay, target reached before the SL:\n"
@@ -1073,6 +1073,60 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "🧪 Signal trade (experimental)",
         "my": "🧪 Signal trade (စမ်းသပ်ဆဲ)",
         "th": "🧪 รายการตามสัญญาณ (ทดลอง)",
+    },
+    "lot.usage": {
+        "en": ("📝 Usage:\n"
+               "<code>/lot 1000 1</code> a $1,000 account risking 1%, with the /signal SL\n"
+               "<code>/lot 1000 1 4010 3980</code> the same with your own entry and SL"),
+        "my": ("📝 Usage:\n"
+               "<code>/lot 1000 1</code> account $1,000၊ risk 1%၊ /signal ၏ SL ဖြင့်\n"
+               "<code>/lot 1000 1 4010 3980</code> ကိုယ်ပိုင် ဝင်ဈေးနှင့် SL ဖြင့်"),
+        "th": ("📝 วิธีใช้:\n"
+               "<code>/lot 1000 1</code> พอร์ต $1,000 เสี่ยง 1% ใช้ SL จาก /signal\n"
+               "<code>/lot 1000 1 4010 3980</code> ใช้ราคาเข้าและ SL ของคุณ"),
+    },
+    "lot.header": {
+        "en": "🧮 <b>Lot size</b>",
+        "my": "🧮 <b>Lot size တွက်ချက်မှု</b>",
+        "th": "🧮 <b>คำนวณขนาด Lot</b>",
+    },
+    "lot.risk": {
+        "en": "💼 {balance} × {pct}% = {budget} at risk",
+        "my": "💼 {balance} × {pct}% = အများဆုံး ရှုံးခံနိုင်ငွေ {budget}",
+        "th": "💼 {balance} × {pct}% = เสี่ยงได้ {budget}",
+    },
+    "lot.distance": {
+        "en": "🛑 SL distance: {distance}/oz",
+        "my": "🛑 SL အကွာအဝေး: {distance}/oz",
+        "th": "🛑 ระยะ SL: {distance}/oz",
+    },
+    "lot.distance_auto": {
+        "en": "🛑 SL distance: {distance}/oz (from /signal)",
+        "my": "🛑 SL အကွာအဝေး: {distance}/oz (/signal မှ)",
+        "th": "🛑 ระยะ SL: {distance}/oz (จาก /signal)",
+    },
+    "lot.result": {
+        "en": "✅ <b>{lots} lot</b> ({oz} oz), losing about {loss} at the SL",
+        "my": "✅ <b>{lots} lot</b> ({oz} oz)၊ SL ထိလျှင် {loss} ခန့် ရှုံးမည်",
+        "th": "✅ <b>{lots} lot</b> ({oz} oz) ขาดทุนประมาณ {loss} เมื่อถึง SL",
+    },
+    "lot.value": {
+        "en": "📦 Position value {value}, {leverage}× your account",
+        "my": "📦 Position တန်ဖိုး {value}၊ account ၏ {leverage} ဆ",
+        "th": "📦 มูลค่าสถานะ {value} เท่ากับ {leverage} เท่าของพอร์ต",
+    },
+    "lot.too_small": {
+        "en": ("⚠️ Even 0.01 lot would lose {loss} at this SL, {pct}% of the account. "
+               "That is over your limit: skip the trade, or use a smaller contract"),
+        "my": ("⚠️ 0.01 lot ဖြင့်ပင် ဤ SL တွင် {loss} (account ၏ {pct}%) ရှုံးမည်။ "
+               "သတ်မှတ်ထားသော risk ထက် များသဖြင့် မဝင်ပါနှင့်၊ သို့မဟုတ် contract အသေးကို သုံးပါ"),
+        "th": ("⚠️ แม้ 0.01 lot ก็จะขาดทุน {loss} ที่ SL นี้ คิดเป็น {pct}% ของพอร์ต "
+               "เกินที่ตั้งไว้ ควรข้ามไป หรือใช้สัญญาขนาดเล็กกว่า"),
+    },
+    "lot.footer": {
+        "en": "ℹ️ 1 lot = 100 oz; check your broker's contract. Spread and gaps can add to the loss",
+        "my": "ℹ️ 1 lot = 100 oz ဖြင့် တွက်ထားသည်၊ broker ၏ contract ကို စစ်ပါ။ Spread နှင့် ဈေးကွာဟမှုကြောင့် ပိုရှုံးနိုင်သည်",
+        "th": "ℹ️ 1 lot = 100 oz โปรดตรวจสัญญาของโบรกเกอร์ สเปรดและช่องว่างราคาอาจทำให้ขาดทุนมากกว่านี้",
     },
     "trade.usage": {
         "en": ("📝 Usage, prices in USD/oz:\n"
@@ -1381,6 +1435,7 @@ STRINGS: dict[str, dict[str, str]] = {
                "💰 /price — current gold price\n"
                "🔮 /predict — 4h/12h/24h outlook\n"
                "🎯 /signal — Long / Short entry, TP and SL levels\n"
+               "🧮 /lot &lt;USD&gt; &lt;risk %&gt; — lot size for your risk\n"
                "📒 /long | /short — follow a trade, told at TP / SL\n"
                "📒 /trades — your trades | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — N-day price chart (default 7)\n"
@@ -1411,6 +1466,7 @@ STRINGS: dict[str, dict[str, str]] = {
                "💰 /price — လက်ရှိ ရွှေဈေး\n"
                "🔮 /predict — 4h/12h/24h ခန့်မှန်းချက်\n"
                "🎯 /signal — Long / Short ဝင်ဈေး၊ TP၊ SL\n"
+               "🧮 /lot &lt;USD&gt; &lt;risk %&gt; — risk အလိုက် lot size တွက်ပါ\n"
                "📒 /long | /short — trade စောင့်ကြည့်၊ TP / SL ရောက်လျှင် အကြောင်းကြား\n"
                "📒 /trades — သင့် trades | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — N-day ဈေး chart (default 7)\n"
@@ -1441,6 +1497,7 @@ STRINGS: dict[str, dict[str, str]] = {
                "💰 /price — ราคาทองปัจจุบัน\n"
                "🔮 /predict — แนวโน้ม 4h/12h/24h\n"
                "🎯 /signal — ราคาเข้า TP และ SL ของ Long / Short\n"
+               "🧮 /lot &lt;USD&gt; &lt;risk %&gt; — คำนวณขนาด lot ตามความเสี่ยง\n"
                "📒 /long | /short — ติดตามรายการ แจ้งเมื่อถึง TP / SL\n"
                "📒 /trades — รายการของคุณ | ✋ /close &lt;#&gt;\n"
                "📊 /chart [N] — กราฟราคา N วัน (ค่าเริ่มต้น 7)\n"
@@ -1712,10 +1769,19 @@ STRINGS: dict[str, dict[str, str]] = {
                "การแจ้งเตือนราคาอาจล่าช้าได้เท่านี้ ถ้าเกิดซ้ำ แปลว่าตารางเวลา"
                "ของ GitHub ล่าช้า — ดู README → Step 6 (reliable schedule)"),
     },
+    # Owner only, once per outage (gold_monitor.note_price_outage).
     "monitor.api_error": {
-        "en": "⚠️ <b>PPA Monitor</b>\nAPI error — could not fetch the price",
-        "my": "⚠️ <b>PPA Monitor</b>\nAPI error — ဈေးနှုန်း ယူမရပါ",
-        "th": "⚠️ <b>PPA Monitor</b>\nAPI error — ดึงราคาไม่สำเร็จ",
+        "en": ("⚠️ <b>No gold price</b>\nEvery price source failed, so alerts are paused. "
+               "I keep trying and will tell you when it is back"),
+        "my": ("⚠️ <b>ရွှေဈေး ယူမရပါ</b>\nPrice source အားလုံး မရသဖြင့် alerts များ ခဏရပ်ထားပါသည်။ "
+               "ဆက်ကြိုးစားနေပြီး ပြန်ရလျှင် အကြောင်းကြားပါမည်"),
+        "th": ("⚠️ <b>ดึงราคาทองไม่ได้</b>\nแหล่งราคาทั้งหมดล้มเหลว การแจ้งเตือนจึงหยุดชั่วคราว "
+               "จะลองต่อและแจ้งเมื่อกลับมา"),
+    },
+    "monitor.api_back": {
+        "en": "✅ Gold price is back after {duration}. Alerts are running again",
+        "my": "✅ ရွှေဈေး ပြန်ရပါပြီ ({duration} ကြာခဲ့သည်)။ Alerts များ ပြန်အလုပ်လုပ်နေပါပြီ",
+        "th": "✅ ราคาทองกลับมาแล้ว หลังขาดไป {duration} การแจ้งเตือนทำงานต่อแล้ว",
     },
     "monitor.morning": {
         "en": ("🌅 <b>Morning Gold Price</b>\n"

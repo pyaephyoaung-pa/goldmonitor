@@ -281,3 +281,33 @@ def test_a_random_walk_has_no_edge_and_the_report_renders():
 def test_the_report_says_so_when_there_is_no_dollar_history():
     assert "Not enough history" in backtest.format_plans(backtest.plan_replay(
         backtest.synthetic(300)))
+
+
+# ── Lot size ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("balance,pct,distance,lots,loss", [
+    (1000, 1, 10, 0.01, 10), (3000, 1, 30, 0.01, 30), (10000, 2, 30, 0.06, 180),
+    (1000, 1, 30, 0.0, 0), (100000, 1, 36.56, 0.27, 987.12)])
+def test_lot_size_never_risks_more_than_asked(balance, pct, distance, lots, loss):
+    size = tradeplan.lot_size(balance, pct, distance)
+    assert size["lots"] == lots and size["loss"] == pytest.approx(loss)
+    assert size["loss"] <= size["budget"] + 1e-6
+
+
+def test_lot_command(monkeypatch, store, sent):
+    _spot(monkeypatch, 4000.0)
+    bot_core.cmd_lot("111", "$10,000 2% 4010 3980", "en")
+    assert "0.06 lot" in sent[-1][1] and "$180.00" in sent[-1][1] and "2.4×" in sent[-1][1]
+    bot_core.cmd_lot("111", "100 1 4010 3980", "en")
+    assert "Even 0.01 lot" in sent[-1][1] and "30.0%" in sent[-1][1]
+    for lang in i18n.LANGUAGES:
+        bot_core.cmd_lot("111", "10000 1", lang)
+        assert "/signal" in sent[-1][1] and "{" not in sent[-1][1]
+
+
+@pytest.mark.parametrize("args", ["", "1000", "1000 1 4010", "1000 0", "1000 101",
+                                  "nan 1", "1000 1 4010 4010", "1000 1 4010 39"])
+def test_lot_refuses_bad_input(monkeypatch, store, sent, args):
+    _spot(monkeypatch, 4000.0)
+    bot_core.cmd_lot("111", args, "en")
+    assert len(sent) == 1 and "✅" not in sent[0][1]

@@ -29,6 +29,7 @@ GitHub Actions + Python — **ကုန်ကျငွေ $0**
 | `/price` | 💰 လက်ရှိ ရွှေဈေး + quick TA + ထိုင်း ရွှေကုန်သည်အသင်း ကြေညာဈေး |
 | `/predict` | 🔮 4h/12h/24h ခန့်မှန်းချက် + live hit-rate + 📏 နောက် 24 နာရီ ဈေးအပိုင်းအခြား + 📐 ၁ ပတ်၊ ၁/၃/၆ လ ဈေးအပိုင်းအခြား + 📰 သတင်းခေါင်းစဉ် |
 | `/signal` | 🎯 Long / Short ဝင်ဈေး၊ TP1၊ TP2၊ SL (လက်ရှိ volatility အလိုက် တွက်ပေးသည်) |
+| `/lot <USD> <risk %> [entry SL]` | 🧮 SL ထိရင် risk ထက် မပိုရှုံးမယ့် lot size တွက်ပေးသည် |
 | `/long [entry [SL TP]]`, `/short …` | 📒 Trade စောင့်ကြည့်ပါ — TP1၊ TP2၊ SL ရောက်ရင် အကြောင်းကြားမည် (max 5) |
 | `/trades` | 📒 ဖွင့်ထားသော trades + P&L၊ ပိတ်ပြီးသားများ၏ R မှတ်တမ်း |
 | `/close <#>` | ✋ Trade ကို လက်ရှိ spot နဲ့ ပိတ်ပါ |
@@ -82,6 +83,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | FOMC / CPI / NFP / PCE မထွက်ခင် ~2 နာရီ | 📅 တစ်ကြိမ်တည်း ကြိုတင်သတိပေးချက် |
 | Spot ဈေးက owner ရဲ့ ပျမ်းမျှ ဝယ်ဈေးကို ဖြတ်တဲ့အခါ | 💼 Owner သာ — အပေါ်/အောက် ဖြတ်တိုင်း တစ်ကြိမ် |
 | ဈေးကွက်ဖွင့်ချိန် price source ရပ်သွားရင် | 🔀 Owner သာ — ပြန်မလှုပ်မချင်း တခြား source ကို ပြောင်းသုံး |
+| Price source အားလုံး ဈေးမပေးရင် | ⚠️ Owner သာ — ရပ်တဲ့အခါ တစ်ကြိမ်၊ ပြန်ရတဲ့အခါ တစ်ကြိမ် |
 | `/long` / `/short` trade က TP1၊ TP2၊ SL ရောက်ရင် | 🎯 / 🛑 ဖွင့်ထားသူ တစ်ဦးတည်းကိုသာ |
 | စမ်းသပ် signal က paper trade ဖွင့်/ပိတ်ရင် | 🧪 Owner သာ၊ live record ပါ — `/mute alerts` နဲ့ ပိတ်နိုင် |
 

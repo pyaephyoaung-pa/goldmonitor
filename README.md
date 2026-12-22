@@ -29,6 +29,7 @@ GitHub Actions + Python — **$0 to run**.
 | `/price` | 💰 Current gold price + quick TA + the Thai Gold Traders Association's announced price |
 | `/predict` | 🔮 4h/12h/24h outlook + live hit-rate + 📏 24h expected range + 📐 1-week and 1/3/6-month ranges + 📰 headlines |
 | `/signal` | 🎯 Long / Short entry, TP1, TP2 and SL, sized by the current volatility |
+| `/lot <USD> <risk %> [entry SL]` | 🧮 Lot size that keeps the loss at the SL within your risk |
 | `/long [entry [SL TP]]`, `/short …` | 📒 Follow a trade: a message at TP1, TP2 and SL (max 5 open) |
 | `/trades` | 📒 Your open trades with live P&L, and your closed record in R |
 | `/close <#>` | ✋ Close a followed trade at the current spot |
@@ -82,6 +83,7 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | ~2h before FOMC / CPI / NFP / PCE | 📅 One-time heads-up for the release |
 | Spot crosses the owner's average cost | 💼 Owner only — above or below, once per crossing |
 | A price source freezes in trading hours | 🔀 Owner only — the bot switches to the other source until it moves |
+| No price source answers | ⚠️ Owner only — once per outage, and once when it is back |
 | A followed trade reaches TP1, TP2 or its SL | 🎯 / 🛑 Only the chat that opened it with `/long` or `/short` |
 | The experimental signal opens or closes a paper trade | 🧪 Owner only, with its live record — `/mute alerts` turns it off |
 
