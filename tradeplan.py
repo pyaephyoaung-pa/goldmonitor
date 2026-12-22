@@ -48,7 +48,8 @@ SIDES = ("long", "short")
 # Saturday is not sized for the two market hours left before Monday.
 TRADING_DAY_HOURS = 23
 SL_UNITS = 1.0
-TP_R = (1.0, 2.0)
+# TP1 is also the signal's only target. 1:1.5 is the owner's choice (2026-12-22).
+TP_R = (1.5, 2.0)
 # The replay closes a trade at the market after this long. A tracked trade
 # has no time limit; this only bounds what the quoted rates describe.
 MAX_HOLD_HOURS = 7 * 24

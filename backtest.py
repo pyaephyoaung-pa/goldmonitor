@@ -737,7 +737,9 @@ def format_trend(cmp: dict | None) -> str:
 # is mostly long collects that without knowing anything.
 
 PLAN_SPREAD = 0.30   # dollars per ounce, charged once per trade
-PLAN_TARGETS = ("tp1", "tp2")
+# "even" is not offered by the bot: a 1:1 target, kept as the yardstick.
+PLAN_TARGETS = {"even": 1.0, "tp1": tradeplan.TP_R[0], "tp2": tradeplan.TP_R[1]}
+SIGNAL_RULE = "follow the move (TA)"   # tradeplan.signal_side
 
 
 def _plan_rules() -> dict:
@@ -785,6 +787,7 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
             unit = units * tradeplan.risk_unit(pts[at][1], sigmas[i])
             for side in tradeplan.SIDES:
                 lv = tradeplan.levels(side, pts[at][1], unit)
+                lv["even"] = 2 * lv["entry"] - lv["sl"]
                 for target in PLAN_TARGETS:
                     res = tradeplan.replay(bars, at, lv, target)
                     if res:
@@ -853,8 +856,10 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
                               or s["mean_r"] > held[target]["mean_r"]))
 
     # An edge that needs one exact stop width, or a fill in the same minute,
-    # is a coincidence. Every rule that passed is run again with those moved.
-    winners = [(n, t) for n, by in out["rules"].items() for t, s in by.items() if s["edge"]]
+    # is a coincidence. Every rule that passed is run again with those moved,
+    # and so is what the bot's own signal does, passed or not.
+    winners = [(n, t) for n, by in out["rules"].items() for t, s in by.items()
+               if s["edge"] or (n, t) == (SIGNAL_RULE, "tp1")]
     out["robust"] = {}
     if winners:
         variants = {"as above": done, "stop and target 25% closer": outcomes(units=0.75),
@@ -885,7 +890,7 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
 def format_plans(res: dict | None) -> str:
     if not res:
         return "\n## Long / Short plans\n\nNot enough history to replay them."
-    label = {t: f"{t.upper()} ({r:g}R)" for t, r in zip(PLAN_TARGETS, tradeplan.TP_R)}
+    label = {t: f"{t.upper()} ({r:g}R)" for t, r in PLAN_TARGETS.items()}
     lines = ["", "## Long / Short plans", "",
              f"{res['start']} to {res['end']}. Stop {tradeplan.SL_UNITS:g} trading-day "
              f"sigma from the entry, ${res['spread']:.2f}/oz cost per trade, closed at "
@@ -918,7 +923,8 @@ def format_plans(res: dict | None) -> str:
                   "By quarter: " + ", ".join(f"{q} {m:+.2f} (n={n})"
                                              for q, (n, m) in r["quarters"].items()) + "."]
     rates = {side: {t: [round(s[k] / s["n"] * 100) for k in ("tp", "sl")]
-                    for t, s in by.items()} for side, by in res["rates"].items()}
+                    for t, s in by.items() if t != "even"}
+             for side, by in res["rates"].items()}
     lines += ["", f"An edge needs p < {res['strict_p']:.4f} (0.05 over the rows of this "
               "table), a positive average in both halves, and more than simply being long. "
               "An hour that touches both levels counts as the stop.",
