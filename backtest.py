@@ -773,24 +773,33 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
     if not opens:
         return None
 
-    # Every (origin, side, target) once; the rules below only look them up.
-    done = {}
-    for i in opens:
-        unit = tradeplan.risk_unit(pts[i][1], sigmas[i])
-        for side in tradeplan.SIDES:
-            lv = tradeplan.levels(side, pts[i][1], unit)
-            for target in PLAN_TARGETS:
-                res = tradeplan.replay(bars, i, lv, target)
-                if res:
-                    done[i, side, target] = (res[0], res[1] - spread / lv["risk"], res[2])
+    def outcomes(units: float = 1.0, delay: int = 0, cost: float = spread) -> dict:
+        """{(origin, side, target): (outcome, R, exit index)}, to be looked up
+        by the rules. `units` scales the stop and targets; `delay` enters that
+        many hours after the hour the side was chosen in."""
+        found = {}
+        for i in opens:
+            at = i + delay
+            if at >= len(bars) or not goldapi.market_should_be_open(pts[at][0]):
+                continue
+            unit = units * tradeplan.risk_unit(pts[at][1], sigmas[i])
+            for side in tradeplan.SIDES:
+                lv = tradeplan.levels(side, pts[at][1], unit)
+                for target in PLAN_TARGETS:
+                    res = tradeplan.replay(bars, at, lv, target)
+                    if res:
+                        found[i, side, target] = (res[0], res[1] - cost / lv["risk"], res[2])
+        return found
+
+    done = outcomes()
 
     def summary(results: list) -> dict:
         n = len(results)
-        rs = [r for _, r, _ in results]
+        rs = [r[1] for r in results]
         mean = sum(rs) / n
         sd = math.sqrt(sum((r - mean) ** 2 for r in rs) / (n - 1)) if n > 1 else 0.0
         se = sd / math.sqrt(n)
-        count = {k: sum(o == k for o, _, _ in results) for k in ("tp", "sl", "time")}
+        count = {k: sum(r[0] == k for r in results) for k in ("tp", "sl", "time")}
         half = n // 2
         return {"n": n, **count, "mean_r": mean,
                 "p_value": 0.5 * math.erfc(mean / se / math.sqrt(2)) if se else 1.0,
@@ -814,17 +823,24 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
             readings[i] = predictor.analyze(window).get("overall_signal")
         return readings[i]
 
-    for name, choose in _plan_rules().items():
+    rules = _plan_rules()
+
+    def sequence(name: str, target: str, table: dict, start: int = 0) -> list:
+        """One trade at a time, the first at or after the start-th open hour."""
+        trades, free_at = [], -1
+        for i in opens[start:]:
+            if i < free_at:
+                continue
+            side = rules[name](trends[i], reading(i) if "(TA)" in name else None)
+            res = table.get((i, side, target)) if side else None
+            if res:
+                trades.append((*res, i))
+                free_at = res[2]
+        return trades
+
+    for name in rules:
         for target in PLAN_TARGETS:
-            trades, free_at = [], -1
-            for i in opens:
-                if i < free_at:
-                    continue
-                side = choose(trends[i], reading(i) if "(TA)" in name else None)
-                res = done.get((i, side, target)) if side else None
-                if res:
-                    trades.append(res)
-                    free_at = res[2]
+            trades = sequence(name, target, done)
             if trades:
                 out["rules"].setdefault(name, {})[target] = summary(trades)
     tests = sum(len(r) for r in out["rules"].values())
@@ -835,6 +851,34 @@ def plan_replay(history: list, spread: float = PLAN_SPREAD) -> dict | None:
             s["edge"] = (s["p_value"] < out["strict_p"] and min(s["halves"]) > 0
                          and (name == "always long" or target not in held
                               or s["mean_r"] > held[target]["mean_r"]))
+
+    # An edge that needs one exact stop width, or a fill in the same minute,
+    # is a coincidence. Every rule that passed is run again with those moved.
+    winners = [(n, t) for n, by in out["rules"].items() for t, s in by.items() if s["edge"]]
+    out["robust"] = {}
+    if winners:
+        variants = {"as above": done, "stop and target 25% closer": outcomes(units=0.75),
+                    "stop and target 50% wider": outcomes(units=1.5),
+                    "entered 1 hour late": outcomes(delay=1),
+                    "entered 4 hours late": outcomes(delay=4),
+                    "triple the cost": outcomes(cost=3 * spread)}
+        for name, target in winners:
+            checks = {v: summary(t) for v, table in variants.items()
+                      if (t := sequence(name, target, table))}
+            shifted = [summary(t)["mean_r"] for start in range(0, 48, 2)
+                       if (t := sequence(name, target, done, start))]
+            quarters = {}
+            for trade in sequence(name, target, done):
+                t = pts[trade[3]][0]
+                quarters.setdefault(f"{t.year} Q{(t.month + 2) // 3}", []).append(trade[1])
+            sides = {}
+            for trade in sequence(name, target, done):
+                side = rules[name](trends[trade[3]], reading(trade[3]))
+                sides.setdefault(side, []).append(trade)
+            out["robust"][f"{name}, {target.upper()}"] = {
+                "variants": checks, "shifted": [min(shifted), max(shifted)],
+                "quarters": {q: [len(v), sum(v) / len(v)] for q, v in quarters.items()},
+                "sides": {k: summary(v) for k, v in sides.items()}}
     return out
 
 
@@ -862,6 +906,17 @@ def format_plans(res: dict | None) -> str:
             lines.append(f"| {name} | {label[target]} | {s['n']} | {_pct(s['tp'] / s['n'])} | "
                          f"{s['mean_r']:+.3f} | {s['halves'][0]:+.3f} | {s['halves'][1]:+.3f} | "
                          f"{s['p_value']:.3f} | {'✅ yes' if s['edge'] else '⚠️ no'} |")
+    for title, r in res["robust"].items():
+        lines += ["", f"### Holding up: {title}", "",
+                  "| Variant | Trades | Won | Average R | p-value |", "|---|---|---|---|---|"]
+        for v, s in [*r["variants"].items(),
+                     *((f"only its {k}s", s) for k, s in r["sides"].items())]:
+            lines.append(f"| {v} | {s['n']} | {_pct(s['tp'] / s['n'])} | "
+                         f"{s['mean_r']:+.3f} | {s['p_value']:.3f} |")
+        lines += ["", f"Starting the sequence up to two days later: average R from "
+                  f"{r['shifted'][0]:+.3f} to {r['shifted'][1]:+.3f}.", "",
+                  "By quarter: " + ", ".join(f"{q} {m:+.2f} (n={n})"
+                                             for q, (n, m) in r["quarters"].items()) + "."]
     rates = {side: {t: [round(s[k] / s["n"] * 100) for k in ("tp", "sl")]
                     for t, s in by.items()} for side, by in res["rates"].items()}
     lines += ["", f"An edge needs p < {res['strict_p']:.4f} (0.05 over the rows of this "
