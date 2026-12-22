@@ -386,13 +386,19 @@ alert goes out, so a failed save cannot turn into an alert every five minutes.
 
 **🎯 Long / Short plans (`/signal`, `tradeplan.py`):** the SL sits one ordinary
 trading day's move from the entry (EWMA volatility over 23 market hours, "1R"), TP1
-1R and TP2 2R the other way, so the levels widen in a jumpy week. Replayed over
-Aug 2024 – Dec 2026 hourly gold with a $0.30/oz cost, both sides reached TP1 before
-the SL 49% of the time, about a coin flip. Six ways of choosing the side were tested.
-Only "follow the move" (long when the TA reading is RISING / OVERBOUGHT, short when
-DIPPING / OVERSOLD) passed: 55% of 516 trades, +0.12R on average, p = 0.002. It is
-**fragile**, though: one hour's delay cut it to +0.05R, and a 25% closer or 50% wider
-stop left nothing measurable. So it is shown to the owner only, marked 🧪, and
+1.5R and TP2 2R the other way, so the levels widen in a jumpy week. Replayed over
+Aug 2024 – Dec 2026 hourly gold with a $0.30/oz cost, a trade reached TP1 before the
+SL 37–39% of the time from either side, about what luck gives at 1:1.5. Of six ways of
+choosing the side, "follow the move" (long when the TA reading is RISING / OVERBOUGHT,
+short when DIPPING / OVERSOLD) did best:
+
+| SL:TP | Trades | Won | Average | p-value |
+|---|---|---|---|---|
+| 1:1 | 516 | 55.0% | +0.12R | 0.002 (but +0.05R when entered an hour late) |
+| **1:1.5 (the signal)** | 356 | 39.6% | +0.08R | 0.10, not proven |
+| 1:2 | 293 | 31.4% | +0.14R | 0.05, not proven |
+
+The owner chose 1:1.5. The signal is shown to the owner only, marked 🧪, and
 paper-traded live; the live record beside it is what will settle it. Re-run it with
 Actions → **Backtest** → *plans only*. The bot places no orders and checks spot every
 few minutes, so it can miss a brief touch: keep the real SL at your broker.

@@ -1023,12 +1023,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "th": "🧪 สัญญาณ: ยังไม่มี ราคายังไม่เลือกทิศทาง",
     },
     "signal.caveat": {
-        "en": ("⚠️ Experimental. It won {won}% of {n} trades in a 2-year replay, but most "
-               "of that gain disappeared when the entry or the stop moved a little"),
-        "my": ("⚠️ စမ်းသပ်ဆဲ။ ၂ နှစ်စာ ပြန်စစ်ရာ trade {n} ခုတွင် {won}% နိုင်သော်လည်း "
-               "ဝင်ချိန် သို့မဟုတ် SL အနည်းငယ်ပြောင်းရုံနှင့် အမြတ်အများစု ပျောက်သွားပါသည်"),
-        "th": ("⚠️ ทดลอง ย้อนหลัง 2 ปีชนะ {won}% จาก {n} ครั้ง แต่กำไรส่วนใหญ่หายไป"
-               "เมื่อเวลาเข้าหรือ SL เปลี่ยนเพียงเล็กน้อย"),
+        "en": ("⚠️ Experimental, SL:TP = 1:{ratio}. It won {won}% of {n} trades in a 2-year "
+               "replay, about break-even for this ratio: no proven edge"),
+        "my": ("⚠️ စမ်းသပ်ဆဲ၊ SL:TP = 1:{ratio}။ ၂ နှစ်စာ ပြန်စစ်ရာ trade {n} ခုတွင် {won}% နိုင်သည်။ "
+               "ဤ ratio အတွက် အရင်းကျေရုံခန့်သာဖြစ်ပြီး အမြတ်ရမည်ဟု သက်သေမပြနိုင်သေးပါ"),
+        "th": ("⚠️ ทดลอง SL:TP = 1:{ratio} ย้อนหลัง 2 ปีชนะ {won}% จาก {n} ครั้ง "
+               "ใกล้จุดคุ้มทุนของอัตราส่วนนี้ ยังไม่พิสูจน์ว่าได้เปรียบ"),
     },
     "signal.live": {
         "en": "📒 Live signal record: won {won} of {n}, total {r}R",
@@ -1065,9 +1065,9 @@ STRINGS: dict[str, dict[str, str]] = {
                "👉 /long หรือ /short: จะแจ้งเมื่อถึง TP หรือ SL"),
     },
     "signal.new": {
-        "en": "🧪 <b>New signal: {side}</b> (experimental)\n{levels}",
-        "my": "🧪 <b>Signal အသစ်: {side}</b> (စမ်းသပ်ဆဲ)\n{levels}",
-        "th": "🧪 <b>สัญญาณใหม่: {side}</b> (ทดลอง)\n{levels}",
+        "en": "🧪 <b>New signal: {side}</b> (experimental) · SL:TP 1:{ratio}\n{levels}",
+        "my": "🧪 <b>Signal အသစ်: {side}</b> (စမ်းသပ်ဆဲ) · SL:TP 1:{ratio}\n{levels}",
+        "th": "🧪 <b>สัญญาณใหม่: {side}</b> (ทดลอง) · SL:TP 1:{ratio}\n{levels}",
     },
     "signal.tag": {
         "en": "🧪 Signal trade (experimental)",

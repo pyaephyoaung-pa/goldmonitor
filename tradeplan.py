@@ -8,7 +8,7 @@ Two halves:
 
          unit = price * sigma * sqrt(TRADING_DAY_HOURS)
          SL   = SL_UNITS * unit away from the entry   (this distance is "1R")
-         TP1  = 1R in the trade's favour, TP2 = 2R
+         TP1  = 1.5R in the trade's favour, TP2 = 2R
 
      sigma is rangecast's EWMA of hourly returns, taken on the dollar price.
      A stop closer than the market's ordinary noise is hit by noise, so the
@@ -23,10 +23,15 @@ Two halves:
 Which side? backtest.py replays these exact levels over two years of hourly
 gold (its "Long / Short plans" table) for six ways of picking one. Five made
 nothing. "Follow the move" (long while the TA reading is RISING or OVERBOUGHT,
-short while DIPPING or OVERSOLD) won 55% of 516 trades to TP1, average +0.12R,
-p = 0.002. But it is fragile: entering one hour later cut that to +0.05R, and a
-stop 25% closer or 50% wider left nothing measurable. So it is shown to the
-owner only, marked experimental, and paper-traded live from here on
+short while DIPPING or OVERSOLD) did best, by target:
+
+    1:1    won 55.0% of 516, average +0.12R, p = 0.002  passed, but one hour's
+           delay cut it to +0.05R and a stop 25% closer to nothing
+    1:1.5  won 39.6% of 356, average +0.08R, p = 0.10   not proven
+    1:2    won 31.4% of 293, average +0.14R, p = 0.05   not proven
+
+The owner chose 1:1.5 for the signal, so that is TP1 and what it trades. It is
+shown to the owner only, marked experimental, and paper-traded live
 (update_signal()), one trade at a time as in the replay. Its live record sits
 next to it, and is the evidence that will count.
 
@@ -48,7 +53,8 @@ SIDES = ("long", "short")
 # Saturday is not sized for the two market hours left before Monday.
 TRADING_DAY_HOURS = 23
 SL_UNITS = 1.0
-TP_R = (1.0, 2.0)
+# TP1 is also the signal's only target. 1:1.5 is the owner's choice (2026-12-22).
+TP_R = (1.5, 2.0)
 # The replay closes a trade at the market after this long. A tracked trade
 # has no time limit; this only bounds what the quoted rates describe.
 MAX_HOLD_HOURS = 7 * 24
@@ -63,9 +69,9 @@ CLOSED_KEEP = 50              # closed trades kept per chat for the record
 # of entries, one per open hour, that reached the target / the stop first; the
 # rest did neither within MAX_HOLD_HOURS. "signal" is the rule in signal_side().
 BACKTEST = {"from": "2024-08-06", "to": "2026-12-22",
-            "rates": {"long": {"tp1": [49, 49], "tp2": [32, 59]},
-                      "short": {"tp1": [49, 49], "tp2": [29, 62]}},
-            "signal": {"won": 55, "n": 516}}
+            "rates": {"long": {"tp1": [39, 56], "tp2": [32, 59]},
+                      "short": {"tp1": [37, 58], "tp2": [29, 62]}},
+            "signal": {"won": 40, "n": 356}}
 
 # The signal's own paper trades live next to the chats' trades, under a key no
 # Telegram chat id can be.

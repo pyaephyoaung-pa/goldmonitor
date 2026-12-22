@@ -493,7 +493,8 @@ def watch_trades(history: list, reading, usd_oz, now: datetime):
         lang = storage.get_user_lang(TG_CHAT_ID)
         if event == "open":
             text = i18n.t("signal.new", lang, side=i18n.t(f"trade.{trade['side']}", lang),
-                          levels=bot_core.trade_levels_text(trade, lang))
+                          levels=bot_core.trade_levels_text(trade, lang),
+                          ratio=f"{tradeplan.TP_R[0]:g}")
         else:
             text = (i18n.t("signal.tag", lang) + "\n"
                     + bot_core.trade_event_text(event, trade, usd_oz, lang))
