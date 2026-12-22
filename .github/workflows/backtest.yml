@@ -14,9 +14,15 @@ on:
       folds:
         description: "Walk-forward test blocks"
         default: "5"
+      plans_only:
+        description: "Only replay the Long / Short plans (about a minute)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  # Only to publish the report as a check run (below).
+  checks: write
 
 jobs:
   backtest:
@@ -36,8 +42,27 @@ jobs:
       - name: Run the bench
         run: |
           python backtest.py --yahoo "${{ inputs.days }}" --folds "${{ inputs.folds }}" \
-            --compare --save history.json --json results.json | tee report.md
+            ${{ inputs.plans_only && '--plans' || '--compare' }} --save history.json --json results.json | tee report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Readable from the REST API alone, like the monthly report:
+      #   gh api "repos/OWNER/REPO/commits/SHA/check-runs?check_name=Backtest%20report"
+      - name: Publish as a check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY' > check.json
+          import json
+          text = open("report.md", encoding="utf-8").read()
+          print(json.dumps({
+              "name": "Backtest report",
+              "head_sha": "${{ github.sha }}",
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": "Backtest", "summary": text[:65000]},
+          }))
+          PY
+          gh api "repos/${{ github.repository }}/check-runs" --input check.json > /dev/null
 
       - uses: actions/upload-artifact@v4
         with:

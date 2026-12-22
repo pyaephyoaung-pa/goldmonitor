@@ -15,6 +15,7 @@ Shared logic (price fetch, formatting, Telegram send) lives in goldapi.py,
 gold_format.py and bot_core.py so it is not duplicated here.
 """
 
+import copy
 import os
 import time
 import traceback
@@ -32,6 +33,7 @@ import regime
 import goldapi
 import bot_core
 import signals
+import tradeplan
 from gold_format import fmt, fmt_target, fmt_usd, change_arrow, gold_breakdown
 
 # ── Config ──────────────────────────────────────────────────────
@@ -394,6 +396,112 @@ def alert_owner_on_cost_cross(thb_gram: float) -> bool:
 
 # ── Main Monitor ────────────────────────────────────────────────
 
+# ── Price outage ────────────────────────────────────────────────
+#
+# Every source failing used to be broadcast to all subscribers, on every run:
+# one message each per five minutes until the API came back. Nobody but the
+# owner can act on it, and they need to hear it once. Remembered in _bot_state,
+# saved BEFORE sending so a failed save cannot bring the repeats back.
+
+PRICE_OUTAGE_REMIND_H = 12   # a feed that keeps dropping out warns twice a day
+
+
+def note_price_outage(now: datetime) -> None:
+    """Tell the owner, once, that no source gave a price."""
+    print("[monitor] no price from any source")
+    try:
+        if storage.is_stand_in(storage.BOT_STATE_FILE):
+            fresh = storage.reload_bot_state()
+            if fresh is None:
+                return      # nothing can be remembered, so nothing is sent
+            _bot_state.clear()
+            _bot_state.update(fresh)
+        outage = dict(_bot_state.get("price_outage") or {})
+        warn = not bot_core._warned_within(outage.get("warned_at"), now, PRICE_OUTAGE_REMIND_H)
+        if outage.get("since") and not warn:
+            return
+        outage.setdefault("since", now.isoformat())
+        if warn:
+            outage.update(warned_at=now.isoformat(), told=True)
+        _bot_state["price_outage"] = outage
+        if storage.save_bot_state(_bot_state) and warn and TG_CHAT_ID:
+            bot_core.send_message(
+                i18n.t("monitor.api_error", storage.get_user_lang(TG_CHAT_ID)), TG_CHAT_ID)
+    except Exception as e:
+        print(f"[monitor] price outage notice failed: {e}")
+
+
+def note_price_back(now: datetime) -> None:
+    """Close an outage; the owner hears it only if they heard it begin."""
+    outage = _bot_state.get("price_outage") or {}
+    if not outage.get("since"):
+        return
+    try:
+        # warned_at stays, so a flapping feed does not warn on every dip.
+        _bot_state["price_outage"] = {"warned_at": outage.get("warned_at")}
+        if storage.save_bot_state(_bot_state) and outage.get("told") and TG_CHAT_ID:
+            lang = storage.get_user_lang(TG_CHAT_ID)
+            hours = (now - datetime.fromisoformat(outage["since"])).total_seconds() / 3600
+            bot_core.send_message(i18n.t(
+                "monitor.api_back", lang,
+                duration=bot_core.format_countdown(hours, lang)), TG_CHAT_ID)
+    except Exception as e:
+        print(f"[monitor] price recovery notice failed: {e}")
+
+
+def step_trades(books: dict, history: list, reading, usd_oz: float,
+                now: datetime) -> list:
+    """Move every tracked trade on one step: [(book key, event, trade)]."""
+    out = []
+    for key, book in books.items():
+        if key != tradeplan.SIGNAL_KEY:
+            out += [(key, event, trade) for event, trade in
+                    tradeplan.check(book, usd_oz, now)]
+    # The signal's paper trades need an owner to report to.
+    if TG_CHAT_ID:
+        book = books.setdefault(tradeplan.SIGNAL_KEY, {})
+        out += [(tradeplan.SIGNAL_KEY, event, trade) for event, trade in
+                tradeplan.update_signal(book, history, reading, usd_oz, now)]
+    return out
+
+
+def watch_trades(history: list, reading, usd_oz, now: datetime):
+    """Report TP / SL hits on tracked trades, and run the signal's paper trades.
+
+    Saved BEFORE sending, like the weekly alert lines: a hit that did not land
+    in the Gist would be reported again every five minutes. A run where
+    something happened takes a fresh copy first, so a /long sent while this
+    run was working is not written over.
+    """
+    if usd_oz is None:
+        return
+    # A dry run on a copy; the real step is taken on the fresh books below.
+    if not step_trades(copy.deepcopy(storage.load_trades()), history, reading, usd_oz, now):
+        return
+    books = storage.load_trades(fresh=True)
+    happened = step_trades(books, history, reading, usd_oz, now)
+    if not happened or not storage.save_trades(books):
+        return
+    for key, event, trade in happened:
+        if key != tradeplan.SIGNAL_KEY:
+            # Asked for by that chat, like /alert: not subject to /mute.
+            bot_core.send_message(bot_core.trade_event_text(
+                event, trade, usd_oz, storage.get_user_lang(key)), key)
+            continue
+        if not storage.prefs_allow(storage.get_user_prefs(TG_CHAT_ID), "alerts", now.hour):
+            continue
+        lang = storage.get_user_lang(TG_CHAT_ID)
+        if event == "open":
+            text = i18n.t("signal.new", lang, side=i18n.t(f"trade.{trade['side']}", lang),
+                          levels=bot_core.trade_levels_text(trade, lang))
+        else:
+            text = (i18n.t("signal.tag", lang) + "\n"
+                    + bot_core.trade_event_text(event, trade, usd_oz, lang))
+        bot_core.send_message(
+            text + "\n" + bot_core.signal_record_text(books[key], lang), TG_CHAT_ID)
+    print("  Trades: " + ", ".join(f"{e} {t['side']}" for _, e, t in happened))
+
+
 def main():
     now = datetime.now(BANGKOK_TZ)
     hour = now.hour
@@ -434,7 +542,7 @@ def main():
     # ── Fetch Price ─────────────────────────────────────────────
     thb_gram, usd_oz, thb_rate = goldapi.get_gold_price()
     if thb_gram is None:
-        notify(lambda lang: i18n.t("monitor.api_error", lang))
+        note_price_outage(now)
         return
 
     print(f"  Gold: {fmt(thb_gram)}/g (${usd_oz}/oz) [THB rate: {thb_rate}]")
@@ -459,6 +567,8 @@ def main():
             _bot_state.update(fresh)
             _apply_thresholds(_bot_state)
             print("  Bot state re-read: the import-time read had failed")
+
+    note_price_back(now)
 
     # ── Day State ───────────────────────────────────────────────
     state = storage.load_day_state()
@@ -711,6 +821,12 @@ def main():
                            longrange.break_text(s, e, p, lang))
     except Exception as e:
         print(f"[monitor] weekly alert check failed: {e}")
+
+    # ── Tracked Long / Short trades (tradeplan.py) ──────────────
+    try:
+        watch_trades(history, ta.get("overall_signal"), usd_oz, now)
+    except Exception as e:
+        print(f"[monitor] trade check failed: {e}")
 
     # ── Evening Summary (8pm BKK; window to 11:55pm absorbs Actions delays) ──
     if 20 <= hour <= 23 and not state.get("evening_sent"):

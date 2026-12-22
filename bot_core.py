@@ -36,6 +36,7 @@ import rangecast
 import regime
 import goldapi
 import signals
+import tradeplan
 from gold_format import (fmt, fmt_target, fmt_usd, change_arrow,
                          gold_breakdown, usd_oz_suffix)
 
@@ -1179,6 +1180,257 @@ def cmd_delalert(chat_id: str, args: str, lang: str):
                                          storage.alert_unit(removed))), chat_id)
 
 
+# ── Long / Short plans and tracked trades (tradeplan.py) ───────
+
+def _side_label(side: str, lang: str) -> str:
+    return i18n.t(f"trade.{side}", lang)
+
+
+def trade_levels_text(trade: dict, lang: str) -> str:
+    """Entry, stop and target(s) of a plan or a trade, with $ distances."""
+    lines = [i18n.t("trade.entry", lang, price=fmt_usd(trade["entry"]))]
+    for key in ("tp1", "tp2", "sl"):
+        if trade.get(key):
+            # A lone target is just "TP".
+            label = "TP" if key == "tp1" and not trade.get("tp2") else key.upper()
+            gain = tradeplan.profit(trade, trade[key])
+            lines.append(f"  {'🛑' if key == 'sl' else '🎯'} {label}: "
+                         f"<b>{fmt_usd(trade[key])}</b> "
+                         f"({'+' if gain >= 0 else '−'}{fmt_usd(abs(gain))})")
+    return "\n".join(lines)
+
+
+def _signed_usd(value: float) -> str:
+    return f"{'+' if value >= 0 else '−'}{fmt_usd(abs(value))}"
+
+
+def signal_record_text(book: dict | None, lang: str) -> str:
+    rec = tradeplan.record(book)
+    if not rec:
+        return i18n.t("signal.live_none", lang)
+    return i18n.t("signal.live", lang, won=rec["won"], n=rec["n"],
+                  r=f"{rec['total_r']:+.1f}")
+
+
+def cmd_signal(chat_id: str, lang: str):
+    """/signal: entry, stop and targets for both sides.
+
+    Everyone gets both sides. Which side the experimental signal is on goes to
+    the owner only, like the ML outlook in /predict: it has no proven edge.
+    """
+    history = storage.get_price_history()
+    _, usd_oz, _ = goldapi.get_gold_price()
+    both = tradeplan.plan(history, usd_oz)
+    if not both:
+        send_message(i18n.t("signal.need_data", lang), chat_id)
+        return
+    now = datetime.now(BANGKOK_TZ)
+    lines = [i18n.t("signal.header", lang, price=fmt_usd(both["price"]))]
+    if not goldapi.market_should_be_open(now):
+        lines.append(i18n.t("signal.closed", lang))
+    if TG_CHAT_ID and str(chat_id) == str(TG_CHAT_ID):
+        side = tradeplan.signal_side(predictor.analyze(history).get("overall_signal"))
+        lines.append(i18n.t("signal.side", lang, side=_side_label(side, lang)) if side
+                     else i18n.t("signal.no_side", lang))
+        lines.append(i18n.t("signal.caveat", lang, **tradeplan.BACKTEST["signal"]))
+        lines.append(signal_record_text(
+            storage.load_trades().get(tradeplan.SIGNAL_KEY), lang))
+    for side in tradeplan.SIDES:
+        lines += ["━━━━━━━━━━━━━━━", f"<b>{_side_label(side, lang)}</b>",
+                  trade_levels_text(both[side], lang)]
+    rates = tradeplan.BACKTEST["rates"]
+    lines += ["━━━━━━━━━━━━━━━",
+              i18n.t("signal.lot", lang, risk=fmt_usd(both["long"]["risk"])),
+              i18n.t("signal.rates", lang,
+                     long1=rates["long"]["tp1"][0], long2=rates["long"]["tp2"][0],
+                     short1=rates["short"]["tp1"][0], short2=rates["short"]["tp2"][0])]
+    for event in events.upcoming(now, within_hours=events.LOOKAHEAD_HOURS, limit=2):
+        lines.append("⚠️ " + format_event_line(event, now, lang).strip())
+    lines.append(i18n.t("signal.footer", lang))
+    send_message("\n".join(lines), chat_id)
+
+
+def _parse_trade_args(args: str) -> list | None:
+    """The numbers in "4010", "4010 3980 4070" or "4010 sl 3980 tp 4070".
+
+    [] for none, None if anything else was typed.
+    """
+    values = [parse_amount(p) for p in re.split(r"\s+", args.strip().lower())
+              if p and p not in ("sl", "tp", "@")]
+    if any(v is None or v <= 0 for v in values) or len(values) not in (0, 1, 3):
+        return None
+    return values
+
+
+def _open_trade(chat_id: str, args: str, lang: str, side: str):
+    """/long and /short [entry [SL TP]]: follow a trade and report its levels."""
+    values = _parse_trade_args(args)
+    if values is None:
+        send_message(i18n.t("trade.usage", lang), chat_id)
+        return
+    _, usd_oz, _ = goldapi.get_gold_price()
+    if usd_oz is None:
+        send_message(i18n.t("err.price_fetch", lang), chat_id)
+        return
+    if any(abs(v / usd_oz - 1) > tradeplan.MAX_DISTANCE for v in values):
+        send_message(i18n.t("trade.too_far", lang, price=fmt_usd(usd_oz)), chat_id)
+        return
+
+    entry = values[0] if values else usd_oz
+    if len(values) == 3:
+        lv = {"side": side, "entry": round(entry, 2), "sl": round(values[1], 2),
+              "tp1": round(values[2], 2)}
+    else:
+        both = tradeplan.plan(storage.get_price_history(), entry)
+        if not both:
+            send_message(i18n.t("signal.need_data", lang), chat_id)
+            return
+        lv = both[side]
+    sign = 1 if side == "long" else -1
+    if not sign * lv["sl"] < sign * lv["entry"] < sign * lv["tp1"]:
+        send_message(i18n.t(f"trade.order_{side}", lang), chat_id)
+        return
+    if not sign * lv["sl"] < sign * usd_oz < sign * (lv.get("tp2") or lv["tp1"]):
+        # It would close on the next check.
+        send_message(i18n.t("trade.already_past", lang, price=fmt_usd(usd_oz)), chat_id)
+        return
+
+    books = storage.load_trades()
+    book = books.setdefault(str(chat_id), {})
+    if len(book.get("open", [])) >= tradeplan.MAX_OPEN_PER_USER:
+        send_message(i18n.t("trade.limit", lang, max=tradeplan.MAX_OPEN_PER_USER), chat_id)
+        return
+    trade = tradeplan.new_trade(lv, datetime.now(BANGKOK_TZ))
+    book.setdefault("open", []).append(trade)
+    if not storage.save_trades(books):
+        send_message(i18n.t("trade.not_saved", lang), chat_id)
+        return
+    send_message(i18n.t("trade.opened", lang, side=_side_label(side, lang),
+                        levels=trade_levels_text(trade, lang)), chat_id)
+
+
+def cmd_lot(chat_id: str, args: str, lang: str):
+    """/lot <balance> <risk %> [entry SL]: the lot size for that risk.
+
+    Without an entry and SL it uses spot and /signal's stop distance.
+    """
+    values = [parse_amount(p.strip("$%")) for p in args.split()]
+    if (any(v is None or v <= 0 for v in values) or len(values) not in (2, 4)
+            or values[1] > 100):
+        send_message(i18n.t("lot.usage", lang), chat_id)
+        return
+    balance, risk_pct = values[:2]
+    _, usd_oz, _ = goldapi.get_gold_price()
+    if usd_oz is None:
+        send_message(i18n.t("err.price_fetch", lang), chat_id)
+        return
+    if len(values) == 4:
+        entry, sl = values[2:]
+        if any(abs(v / usd_oz - 1) > tradeplan.MAX_DISTANCE for v in (entry, sl)):
+            send_message(i18n.t("trade.too_far", lang, price=fmt_usd(usd_oz)), chat_id)
+            return
+        distance = abs(entry - sl)
+        if distance < 0.01:
+            send_message(i18n.t("lot.usage", lang), chat_id)
+            return
+    else:
+        both = tradeplan.plan(storage.get_price_history(), usd_oz)
+        if not both:
+            send_message(i18n.t("signal.need_data", lang), chat_id)
+            return
+        entry, distance = usd_oz, both["long"]["risk"]
+
+    size = tradeplan.lot_size(balance, risk_pct, distance)
+    lines = [i18n.t("lot.header", lang),
+             i18n.t("lot.risk", lang, balance=fmt_usd(balance), pct=f"{risk_pct:g}",
+                    budget=fmt_usd(size["budget"])),
+             i18n.t("lot.distance" if len(values) == 4 else "lot.distance_auto", lang,
+                    distance=fmt_usd(distance)),
+             "━━━━━━━━━━━━━━━"]
+    if size["lots"]:
+        oz = size["lots"] * tradeplan.OZ_PER_LOT
+        lines += [i18n.t("lot.result", lang, lots=f"{size['lots']:,.2f}", oz=f"{oz:,.0f}",
+                         loss=fmt_usd(size["loss"])),
+                  i18n.t("lot.value", lang, value=fmt_usd(oz * entry),
+                         leverage=f"{oz * entry / balance:,.1f}")]
+    else:
+        lines.append(i18n.t("lot.too_small", lang, loss=fmt_usd(size["min_loss"]),
+                            pct=f"{size['min_loss'] / balance * 100:,.1f}"))
+    lines.append(i18n.t("lot.footer", lang))
+    send_message("\n".join(lines), chat_id)
+
+
+def cmd_long(chat_id: str, args: str, lang: str):
+    _open_trade(chat_id, args, lang, "long")
+
+
+def cmd_short(chat_id: str, args: str, lang: str):
+    _open_trade(chat_id, args, lang, "short")
+
+
+def cmd_trades(chat_id: str, lang: str):
+    book = storage.load_trades().get(str(chat_id)) or {}
+    rec = tradeplan.record(book)
+    if not book.get("open") and not rec:
+        send_message(i18n.t("trades.empty", lang), chat_id)
+        return
+    lines = [i18n.t("trades.header", lang)]
+    if book.get("open"):
+        _, usd_oz, _ = goldapi.get_gold_price()
+        if usd_oz is not None:
+            lines.append(i18n.t("price.spot", lang, value=fmt_usd(usd_oz)))
+        for i, trade in enumerate(book["open"], 1):
+            lines += ["━━━━━━━━━━━━━━━",
+                      f"<b>#{i} {_side_label(trade['side'], lang)}</b>"
+                      + (" · TP1 ✅" if trade.get("tp1_at") else ""),
+                      trade_levels_text(trade, lang)]
+            if usd_oz is not None:
+                lines.append(i18n.t("trades.now", lang,
+                                    pnl=_signed_usd(tradeplan.profit(trade, usd_oz)),
+                                    r=f"{tradeplan.result_r(trade, usd_oz):+.2f}"))
+    lines.append("━━━━━━━━━━━━━━━")
+    if rec:
+        lines.append(i18n.t("trades.record", lang, won=rec["won"], n=rec["n"],
+                            r=f"{rec['total_r']:+.1f}"))
+    if book.get("open"):
+        lines.append(i18n.t("trades.hint", lang))
+    send_message("\n".join(lines), chat_id)
+
+
+def cmd_close(chat_id: str, args: str, lang: str):
+    """/close <#>: stop following a trade, closing it at the current spot."""
+    try:
+        index = int(args.strip().lstrip("#"))
+    except ValueError:
+        send_message(i18n.t("close.usage", lang), chat_id)
+        return
+    books = storage.load_trades()
+    book = books.get(str(chat_id)) or {}
+    if not 1 <= index <= len(book.get("open", [])):
+        send_message(i18n.t("close.not_found", lang, index=index), chat_id)
+        return
+    _, usd_oz, _ = goldapi.get_gold_price()
+    if usd_oz is None:
+        send_message(i18n.t("err.price_fetch", lang), chat_id)
+        return
+    trade = book["open"][index - 1]
+    tradeplan.close(book, trade, "manual", usd_oz, datetime.now(BANGKOK_TZ))
+    if not storage.save_trades(books):
+        send_message(i18n.t("trade.not_saved", lang), chat_id)
+        return
+    send_message(trade_event_text("manual", trade, usd_oz, lang), chat_id)
+
+
+def trade_event_text(event: str, trade: dict, price: float, lang: str) -> str:
+    """The message for a trade that reached a level or was closed."""
+    at = trade["tp1"] if event == "tp1" else trade["exit"]
+    return i18n.t(f"trade.event_{event}", lang, side=_side_label(trade["side"], lang),
+                  entry=fmt_usd(trade["entry"]), at=fmt_usd(at), price=fmt_usd(price),
+                  sl=fmt_usd(trade["sl"]), tp2=fmt_usd(trade.get("tp2") or trade["tp1"]),
+                  pnl=_signed_usd(tradeplan.profit(trade, at)),
+                  r=f"{tradeplan.result_r(trade, at):+.2f}")
+
+
 def cmd_subscribe(chat_id: str, lang: str):
     if TG_CHAT_ID and chat_id == TG_CHAT_ID:
         send_message(i18n.t("subscribe.owner", lang), chat_id)
@@ -1291,6 +1543,8 @@ def main_keyboard(lang: str | None = None) -> dict:
         "inline_keyboard": [
             [{"text": i18n.t("btn.price", lang), "callback_data": "/price"},
              {"text": i18n.t("btn.predict", lang), "callback_data": "/predict"}],
+            [{"text": i18n.t("btn.signal", lang), "callback_data": "/signal"},
+             {"text": i18n.t("btn.trades", lang), "callback_data": "/trades"}],
             [{"text": i18n.t("btn.chart", lang), "callback_data": "/chart"},
              {"text": i18n.t("btn.macro", lang), "callback_data": "/macro"}],
             [{"text": i18n.t("btn.subscribe", lang), "callback_data": "/subscribe"},
@@ -1462,6 +1716,12 @@ PUBLIC_COMMANDS = {
     "/alert": cmd_alert,
     "/alerts": lambda cid, _, lang: cmd_alerts(cid, lang),
     "/delalert": cmd_delalert,
+    "/signal": lambda cid, _, lang: cmd_signal(cid, lang),
+    "/lot": cmd_lot,
+    "/long": cmd_long,
+    "/short": cmd_short,
+    "/trades": lambda cid, _, lang: cmd_trades(cid, lang),
+    "/close": cmd_close,
     "/settings": lambda cid, _, lang: cmd_settings(cid, lang),
     "/mute": cmd_mute,
     "/unmute": cmd_unmute,
@@ -1492,7 +1752,8 @@ COMMANDS = {**PUBLIC_COMMANDS, **OWNER_COMMANDS}
 # Commands that make an outbound third-party request — the gold API, Yahoo /
 # Stooq, QuickChart, a news feed. They get a tighter allowance than the rest
 # because abusing them costs somebody else's quota, not just ours.
-EXTERNAL_COMMANDS = {"/price", "/chart", "/macro", "/news", "/alert"}
+EXTERNAL_COMMANDS = {"/price", "/chart", "/macro", "/news", "/alert",
+                     "/signal", "/lot", "/long", "/short", "/trades", "/close"}
 
 
 def _parse_command(text: str) -> tuple:

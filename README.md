@@ -28,6 +28,11 @@ GitHub Actions + Python — **$0 to run**.
 |---|---|
 | `/price` | 💰 Current gold price + quick TA + the Thai Gold Traders Association's announced price |
 | `/predict` | 🔮 4h/12h/24h outlook + live hit-rate + 📏 24h expected range + 📐 1-week and 1/3/6-month ranges + 📰 headlines |
+| `/signal` | 🎯 Long / Short entry, TP1, TP2 and SL, sized by the current volatility |
+| `/lot <USD> <risk %> [entry SL]` | 🧮 Lot size that keeps the loss at the SL within your risk |
+| `/long [entry [SL TP]]`, `/short …` | 📒 Follow a trade: a message at TP1, TP2 and SL (max 5 open) |
+| `/trades` | 📒 Your open trades with live P&L, and your closed record in R |
+| `/close <#>` | ✋ Close a followed trade at the current spot |
 | `/chart [N]` | 📊 N-day price chart image (default 7, max 30) |
 | `/alert above\|below <USD/oz>` | 🎯 One-shot alert when spot hits a level (max 5) |
 | `/alerts` | 📋 List your price alerts |
@@ -62,7 +67,7 @@ GitHub Actions + Python — **$0 to run**.
 | `/setthreshold N` | ⚙️ Change the drop alert % |
 | `/setrisethreshold N` | 📈 Change the rise alert % |
 | `/status` | 🩺 Bot health: last run, hourly history, price feed, models, calendar, range calibration, dispatch token |
-| `/backup` | 🗄 Backup file: ledger, subscribers, alerts, settings, price history — restore with `python restore_backup.py FILE --apply` |
+| `/backup` | 🗄 Backup file: ledger, subscribers, alerts, trades, settings, price history — restore with `python restore_backup.py FILE --apply` |
 
 Commands reply **instantly via webhook** (primary); the Actions poller is a fallback that checks every **15 minutes**. `/help` and `/start` show **inline buttons** — tap instead of typing.
 
@@ -78,6 +83,9 @@ Commands reply **instantly via webhook** (primary); the Actions poller is a fall
 | ~2h before FOMC / CPI / NFP / PCE | 📅 One-time heads-up for the release |
 | Spot crosses the owner's average cost | 💼 Owner only — above or below, once per crossing |
 | A price source freezes in trading hours | 🔀 Owner only — the bot switches to the other source until it moves |
+| No price source answers | ⚠️ Owner only — once per outage, and once when it is back |
+| A followed trade reaches TP1, TP2 or its SL | 🎯 / 🛑 Only the chat that opened it with `/long` or `/short` |
+| The experimental signal opens or closes a paper trade | 🧪 Owner only, with its live record — `/mute alerts` turns it off |
 
 > 🔄 Price checks run every **5 minutes, 24/7** — gold trades around the clock
 > on weekdays, so overnight runs are what make the gap-down alert possible.
@@ -375,6 +383,19 @@ that far up in about 5.6% of weeks since 2003"). The rates are recomputed nightl
 from daily highs and lows. Those are futures extremes, so if anything they overstate
 how often 5-minute spot samples get there. The "sent" mark is saved before the
 alert goes out, so a failed save cannot turn into an alert every five minutes.
+
+**🎯 Long / Short plans (`/signal`, `tradeplan.py`):** the SL sits one ordinary
+trading day's move from the entry (EWMA volatility over 23 market hours, "1R"), TP1
+1R and TP2 2R the other way, so the levels widen in a jumpy week. Replayed over
+Aug 2024 – Dec 2026 hourly gold with a $0.30/oz cost, both sides reached TP1 before
+the SL 49% of the time, about a coin flip. Six ways of choosing the side were tested.
+Only "follow the move" (long when the TA reading is RISING / OVERBOUGHT, short when
+DIPPING / OVERSOLD) passed: 55% of 516 trades, +0.12R on average, p = 0.002. It is
+**fragile**, though: one hour's delay cut it to +0.05R, and a 25% closer or 50% wider
+stop left nothing measurable. So it is shown to the owner only, marked 🧪, and
+paper-traded live; the live record beside it is what will settle it. Re-run it with
+Actions → **Backtest** → *plans only*. The bot places no orders and checks spot every
+few minutes, so it can miss a brief touch: keep the real SL at your broker.
 
 **📐 `/alert` context:** when you set a price alert, the reply also says which range
 the target sits in ("inside the 1 month 80% range"), or that it is beyond even the

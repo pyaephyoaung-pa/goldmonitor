@@ -27,6 +27,7 @@ MODEL_DATA_FILE = "model_data.json"
 SUBSCRIBERS_FILE = "subscribers.json"
 LEVEL_ALERTS_FILE = "level_alerts.json"
 RATE_LIMIT_FILE = "rate_limit.json"
+TRADES_FILE = "trades.json"
 
 HEADERS = {
     "Authorization": f"token {GITHUB_TOKEN}",
@@ -286,12 +287,12 @@ def _write_files(file_dict: dict) -> bool:
 #
 # Everything lives in one Gist, and nothing kept a second copy. The files the
 # owner could not rebuild are the ledger, the subscribers and their settings,
-# the price alerts, the bot settings and the price history. Model data is left
+# the price alerts, tracked trades, bot settings and price history. Model data is left
 # out: it is the largest file and the 3am retrain rebuilds it.
 
 BACKUP_FORMAT = "goldmonitor-backup-1"
 BACKUP_FILES = (BUY_LOG_FILE, SUBSCRIBERS_FILE, LEVEL_ALERTS_FILE,
-                BOT_STATE_FILE, PRICE_HISTORY_FILE)
+                BOT_STATE_FILE, PRICE_HISTORY_FILE, TRADES_FILE)
 
 
 def backup_snapshot() -> dict | None:
@@ -978,6 +979,19 @@ def pop_triggered_alerts(thb_gram: float, usd_oz: float | None = None) -> list:
     if triggered:
         _write_file(LEVEL_ALERTS_FILE, remaining)
     return triggered
+
+
+# ── Tracked Long / Short trades (tradeplan.py) ─────────────────
+
+def load_trades(fresh: bool = False) -> dict:
+    """{chat_id: {"open": [...], "closed": [...]}}, plus the signal's own
+    paper trades under tradeplan.SIGNAL_KEY."""
+    data = _read_file(TRADES_FILE, fresh=fresh)
+    return data if isinstance(data, dict) else {}
+
+
+def save_trades(books: dict) -> bool:
+    return _write_file(TRADES_FILE, books)
 
 
 # ── Per-chat rate limiting ──────────────────────────────────────
