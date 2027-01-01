@@ -20,7 +20,10 @@ import predictor
 BKK = pytz.timezone("Asia/Bangkok")
 
 
-def _history(n=200, seed=7):
+def _history(n=400, seed=7):
+    """Hourly points ending now. Hours the market is shut get no label, so the
+    span must leave 100 labelled 24h rows even across a weekend, Christmas and
+    New Year: 200 hours did not, and train_model skipped the 24h model."""
     random.seed(seed)
     now = datetime.now(BKK)
     price, out = 4000.0, []

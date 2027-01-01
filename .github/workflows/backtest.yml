@@ -64,7 +64,7 @@ jobs:
           PY
           gh api "repos/${{ github.repository }}/check-runs" --input check.json > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: backtest
           path: |
